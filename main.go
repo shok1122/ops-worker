@@ -117,7 +117,7 @@ func runSend(configPath string, args []string) {
 	ctx := context.Background()
 	result := chk.Check(ctx)
 
-	sndr := sender.New(cfg.ReportURL(), cfg.Server.Password, cfg.Server.Timeout)
+	sndr := sender.New(cfg.ReportURL(), cfg.Server.AuthHeaderValue(), cfg.Server.Timeout)
 	if err := sndr.Send(ctx, result); err != nil {
 		fmt.Fprintf(os.Stderr, "error: failed to send result: %v\n", err)
 		os.Exit(1)
@@ -142,8 +142,8 @@ func runService(configPath, checksPath string) {
 		log.Fatalf("FATAL: failed to load checks: %v", err)
 	}
 
-	sndr := sender.New(cfg.ReportURL(), cfg.Server.Password, cfg.Server.Timeout)
-	hc := healthcheck.New(cfg.HealthURL(), cfg.Server.Password, cfg.Server.Timeout)
+	sndr := sender.New(cfg.ReportURL(), cfg.Server.AuthHeaderValue(), cfg.Server.Timeout)
+	hc := healthcheck.New(cfg.HealthURL(), cfg.Server.AuthHeaderValue(), cfg.Server.Timeout)
 	sched := scheduler.New(sndr, hc)
 
 	for _, checkCfg := range checksCfg.Checks {

@@ -8,11 +8,13 @@ import (
 )
 
 type ServerConfig struct {
-	Host     string `yaml:"host"`
-	Port     int    `yaml:"port"`
-	TLS      bool   `yaml:"tls"`
-	Password string `yaml:"password"`
-	Timeout  int    `yaml:"timeout"`
+	Host         string `yaml:"host"`
+	Port         int    `yaml:"port"`
+	TLS          bool   `yaml:"tls"`
+	Password     string `yaml:"password"`
+	WorkerID     string `yaml:"worker_id"`
+	WorkerSecret string `yaml:"worker_secret"`
+	Timeout      int    `yaml:"timeout"`
 }
 
 type HealthcheckConfig struct {
@@ -61,4 +63,11 @@ func (c *Config) HealthURL() string {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://%s:%d/api/v1/health", scheme, c.Server.Host, c.Server.Port)
+}
+
+func (c ServerConfig) AuthHeaderValue() string {
+	if c.WorkerID != "" && c.WorkerSecret != "" {
+		return fmt.Sprintf("%s:%s", c.WorkerID, c.WorkerSecret)
+	}
+	return c.Password
 }

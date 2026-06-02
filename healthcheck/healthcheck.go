@@ -31,15 +31,15 @@ type HealthPayload struct {
 
 type HealthChecker struct {
 	url       string
-	password  string
+	authValue string
 	startedAt time.Time
 	client    *http.Client
 }
 
-func New(url, password string, timeoutSec int) *HealthChecker {
+func New(url, authValue string, timeoutSec int) *HealthChecker {
 	return &HealthChecker{
 		url:       url,
-		password:  password,
+		authValue: authValue,
 		startedAt: time.Now(),
 		client: &http.Client{
 			Timeout: time.Duration(timeoutSec) * time.Second,
@@ -78,7 +78,7 @@ func (h *HealthChecker) Send(ctx context.Context) error {
 		return fmt.Errorf("creating healthcheck request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+h.password)
+	req.Header.Set("Authorization", "Bearer "+h.authValue)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := h.client.Do(req)

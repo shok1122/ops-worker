@@ -61,7 +61,8 @@ server:
   host: "example.com"       # FQDNまたはIPアドレス
   port: 8443                 # ポート番号
   tls: true                  # true=https / false=http
-  password: "secret-password"
+  worker_id: "my-worker"
+  worker_secret: "secret-password"
   timeout: 10                # 送信タイムアウト秒数 (デフォルト: 10)
 
 # ヘルスチェック設定
@@ -427,7 +428,7 @@ type Checker interface {
 
 **HTTPメソッド:** POST  
 **Content-Type:** `application/json`  
-**認証:** `Authorization: Bearer <password>` ヘッダ
+**認証:** `Authorization: Bearer <worker_id>:<worker_secret>` ヘッダ
 
 **リクエストボディ:**
 
@@ -458,7 +459,7 @@ type Checker interface {
 
 **HTTPメソッド:** POST  
 **Content-Type:** `application/json`  
-**認証:** `Authorization: Bearer <password>` ヘッダ
+**認証:** `Authorization: Bearer <worker_id>:<worker_secret>` ヘッダ
 
 **リクエストボディ:**
 

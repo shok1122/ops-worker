@@ -1,8 +1,9 @@
 server:
   host: "example.com"
-  port: 8443
-  tls: true
-  password: "secret-password"
+  port: 3000
+  tls: false
+  worker_id: "my-worker"
+  worker_secret: "secret-password"
   timeout: 10
 healthcheck:
   schedule: "*/5 * * * *"

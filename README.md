@@ -84,7 +84,8 @@ server:
   host: "example.com"
   port: 8443
   tls: true
-  password: "secret-password"
+  worker_id: "my-worker"
+  worker_secret: "secret-password"
   timeout: 10          # HTTP timeout in seconds (default: 10)
 healthcheck:
   schedule: "*/5 * * * *"

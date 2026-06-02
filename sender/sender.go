@@ -19,15 +19,15 @@ type ReportPayload struct {
 }
 
 type Sender struct {
-	url      string
-	password string
-	client   *http.Client
+	url       string
+	authValue string
+	client    *http.Client
 }
 
-func New(url, password string, timeoutSec int) *Sender {
+func New(url, authValue string, timeoutSec int) *Sender {
 	return &Sender{
-		url:      url,
-		password: password,
+		url:       url,
+		authValue: authValue,
 		client: &http.Client{
 			Timeout: time.Duration(timeoutSec) * time.Second,
 		},
@@ -56,7 +56,7 @@ func (s *Sender) Send(ctx context.Context, result checker.CheckResult) error {
 		return fmt.Errorf("creating request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+s.password)
+	req.Header.Set("Authorization", "Bearer "+s.authValue)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.client.Do(req)
