@@ -38,7 +38,7 @@ func main() {
 	}
 
 	if *send {
-		runSend(*configPath, flag.Args())
+		runSend(*configPath, *checksPath, flag.Args())
 		return
 	}
 
@@ -48,7 +48,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	chk, err := buildOnceChecker(args[0], args[1:])
+	chk, err := resolveOnceChecker(*checksPath, args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -90,12 +90,36 @@ func buildOnceChecker(typeName string, args []string) (checker.Checker, error) {
 			"command": args[0],
 			"args":    args[1:],
 		}), nil
+	case "jsonfile":
+		if len(args) == 0 {
+			return nil, fmt.Errorf("jsonfile: file path required\n  usage: ops-worker jsonfile <file.json>\n  to apply rules, use: ops-worker --checks <checks.yaml> <check-name>")
+		}
+		return newJSONFileChecker("jsonfile", map[string]interface{}{"path": args[0]})
 	default:
 		return nil, fmt.Errorf("unknown check type %q", typeName)
 	}
 }
 
-func runSend(configPath string, args []string) {
+// resolveOnceChecker builds the checker for one-shot / send mode. When a
+// checks file is given, args[0] is the name of a check defined in it, so
+// that a check (e.g. jsonfile rules) can be tried out exactly as configured.
+func resolveOnceChecker(checksPath string, args []string) (checker.Checker, error) {
+	if checksPath == "" {
+		return buildOnceChecker(args[0], args[1:])
+	}
+	checksCfg, err := config.LoadChecks(checksPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range checksCfg.Checks {
+		if c.Name == args[0] {
+			return buildChecker(c)
+		}
+	}
+	return nil, fmt.Errorf("check %q not found in %s", args[0], checksPath)
+}
+
+func runSend(configPath, checksPath string, args []string) {
 	if len(args) == 0 {
 		fmt.Fprintf(os.Stderr, "error: check type required\n")
 		usage()
@@ -108,7 +132,7 @@ func runSend(configPath string, args []string) {
 		os.Exit(1)
 	}
 
-	chk, err := buildOnceChecker(args[0], args[1:])
+	chk, err := resolveOnceChecker(checksPath, args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -211,9 +235,20 @@ func buildChecker(cfg config.CheckConfig) (checker.Checker, error) {
 		return checker.NewDockerChecker(cfg.Name, opts), nil
 	case "external":
 		return checker.NewExternalChecker(cfg.Name, opts), nil
+	case "jsonfile":
+		return newJSONFileChecker(cfg.Name, opts)
 	default:
 		return nil, fmt.Errorf("unknown checker type: %s", cfg.Type)
 	}
+}
+
+// newJSONFileChecker avoids returning a typed nil inside the Checker interface.
+func newJSONFileChecker(name string, opts map[string]interface{}) (checker.Checker, error) {
+	chk, err := checker.NewJSONFileChecker(name, opts)
+	if err != nil {
+		return nil, err
+	}
+	return chk, nil
 }
 
 func usage() {
@@ -229,10 +264,13 @@ Check types:
   process <name>            process running check
   docker <container>        docker container check
   external <command> [args] run external command as check
+  jsonfile <file.json>      read a JSON file (rules need --checks, see below)
 
-Send/Service mode flags:
+Flags:
   --config PATH   config file (default: /etc/ops-worker/config.yaml)
-  --checks PATH   checks file (overrides checks_file in config, service mode only)
+  --checks PATH   checks file. In service mode it overrides checks_file in config.
+                  In one-shot / send mode the argument becomes a check name
+                  defined in this file, e.g. ops-worker --checks checks.yaml nightly-backup
 
 Other flags:
   --version   print version and exit
@@ -243,6 +281,7 @@ Examples:
   ops-worker process nginx
   ops-worker docker my-app
   ops-worker external /usr/local/bin/my-check.sh
+  ops-worker --checks /etc/ops-worker/checks.yaml nightly-backup
   ops-worker --send cpu
   ops-worker --send --config /etc/ops-worker/config.yaml disk /var/log
   ops-worker --service --config /etc/ops-worker/config.yaml

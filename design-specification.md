@@ -28,7 +28,8 @@ ops-worker
 │   ├── memory.go            # メモリ使用率チェック
 │   ├── process.go           # プロセス起動状態チェック
 │   ├── docker.go            # Dockerコンテナ起動状態チェック
-│   └── external.go          # 外部プログラム呼び出しチェック
+│   ├── external.go          # 外部プログラム呼び出しチェック
+│   └── jsonfile.go          # JSONファイル評価チェック
 ├── sender/
 │   └── sender.go            # HTTP送信
 ├── healthcheck/
@@ -140,7 +141,7 @@ checks:
 | キー | 型 | 説明 |
 |---|---|---|
 | checks[].name | string | チェック識別名 (ファイル内で一意) |
-| checks[].type | string | チェック種別: `cpu` / `disk` / `memory` / `process` / `docker` / `external` |
+| checks[].type | string | チェック種別: `cpu` / `disk` / `memory` / `process` / `docker` / `external` / `jsonfile` |
 | checks[].schedule | string | cronスケジュール (5フィールド形式) |
 | checks[].options | map | チェック種別ごとのオプション (省略可) |
 
@@ -157,9 +158,9 @@ checks:
 
 type CheckResult struct {
     Name      string            `json:"name"`       // 設定ファイルで定義したチェック識別名
-    Type      string            `json:"type"`       // チェック種別 (cpu/disk/memory/process/docker/external)
+    Type      string            `json:"type"`       // チェック種別 (cpu/disk/memory/process/docker/external/jsonfile)
     Timestamp time.Time         `json:"timestamp"`  // チェック実行時刻 (RFC3339)
-    Status    string            `json:"status"`     // "ok" | "error"
+    Status    string            `json:"status"`     // "ok" | "warn" | "error"
     Message   string            `json:"message"`    // 状態の概要説明 (ok時は空文字可)
     Metrics   []Metric          `json:"metrics"`    // 数値メトリクス (0件以上)
     Labels    map[string]string `json:"labels"`     // チェック種別固有の識別情報
@@ -186,7 +187,7 @@ type Checker interface {
 | `name` | ○ | 設定ファイルの `checks[].name` の値 |
 | `type` | ○ | チェック種別識別子 |
 | `timestamp` | ○ | ISO 8601 / RFC3339形式 (例: `2025-05-21T10:00:00Z`) |
-| `status` | ○ | `"ok"` または `"error"` の固定値 |
+| `status` | ○ | `"ok"` / `"warn"` / `"error"` のいずれか |
 | `message` | ○ | 人間可読な状態サマリ。ok時は `""` 可 |
 | `metrics` | ○ | 数値指標の配列。該当なし時は `[]` |
 | `labels` | ○ | チェック対象を識別するキー・バリュー。該当なし時は `{}` |
@@ -422,6 +423,86 @@ type Checker interface {
 
 ---
 
+### 5.7 JSONファイル評価 (`jsonfile.go`)
+
+指定したJSONファイル（バッチ処理の結果ファイル等）を読み込み、ルールに従って `status` を決定し、`message` / `labels` / `metrics` を整形して送信します。外部プログラムを実行する `external` とは異なり、ファイルを読むだけです。
+
+全機能の設定例と実行結果は [docs/jsonfile.md](docs/jsonfile.md)、実行できる例は [examples/jsonfile/](examples/jsonfile/) を参照。
+
+**オプション:**
+
+| キー | 型 | 説明 | デフォルト |
+|---|---|---|---|
+| path | string | 読み込むJSONファイル | (必須) |
+| max_age | int | 秒。ファイルの更新時刻がこれより古ければ `error` | 0 (チェックしない) |
+| ok-rules | []rule | 正常であるための条件。すべて満たせば ok、満たさないものがあれば error | [] |
+| warn-rules | []rule | どれか1つでも当てはまれば warn | [] |
+| error-rules | []rule | どれか1つでも当てはまれば error | [] |
+| message | string | メッセージテンプレート（どのルールからもメッセージが得られない場合に使用） | "" |
+| message_separator | string | 複数のメッセージの区切り文字 | `"\n"` |
+| labels | map | ラベル名 → テンプレート。`path` は自動付与 | {} |
+| metrics | []metric | JSONから抽出するメトリクス | [] |
+
+**rule:**
+
+| キー | 説明 |
+|---|---|
+| when | 条件（必須） |
+| message | メッセージテンプレート。ok-rules は満たさなかったとき、warn-rules / error-rules は当てはまったときに結果へ追加する |
+
+ルールはすべて評価し、次のように扱う。
+
+- **status**: ok-rules を1つでも満たさない、または error-rules に1つでも当てはまれば `error`。それ以外で warn-rules に1つでも当てはまれば `warn`。どれもなければ `ok`
+- **message**: ok-rules で満たさなかったもの → error-rules で当てはまったもの → warn-rules で当てはまったもの の順に、`message_separator` で連結する。各リスト内は定義順
+- ok-rules で `message` のないルールを満たさなかった場合は、条件と実際の値を `ok-rules[0] not met: success == true (actual: false)` の形式で自動生成する
+- warn-rules / error-rules で `message` のないルール（または空文字に展開されたもの）は何も追加しない
+
+ファイルが存在しない・読めない・JSONとして不正な場合は `error`。
+
+**条件 (when):**
+
+`key`（JSON内のドット区切りパス。`log.0` で先頭要素、`log.-1` で末尾要素）または `metric`（`metrics` で抽出した値の名前）のどちらか一方と、1つ以上の演算子を指定します。複数の演算子はAND。存在しないキーは `null` として扱います。
+
+| 演算子 | 一致条件 |
+|---|---|
+| exists | キーの有無 |
+| equals / not_equals | 値の一致 / 不一致 |
+| contains | 配列: 要素に含む / 文字列: 部分一致 / オブジェクト: キーを持つ |
+| matches | 正規表現。配列の場合はいずれかの要素が一致 |
+| gt / gte / lt / lte | 数値比較 |
+| all / any / not | 条件の組み合わせ |
+
+**metric:** `name`, `key`, `regex`(任意), `unit`(任意)。`regex` 指定時は最初に一致した要素のキャプチャグループ1（なければ一致全体）を数値として取得。未指定時は数値はそのまま、bool は 1/0、配列・オブジェクトは要素数。取得できない場合は送信しない。
+
+**テンプレート:** Go `text/template`。ルートはJSONデータ（`{{.title}}`）。追加関数: `grep`, `join`, `first`, `last`, `capture`, `replace`。
+
+**設定例:** バックアップジョブの結果ファイルで、`success` が true でも、ログに `Skipped`（スキップしたファイル）があれば `warn` とする。
+
+```yaml
+  - name: "nightly_backup"
+    type: "jsonfile"
+    schedule: "*/10 * * * *"
+    options:
+      path: "/var/lib/backup/result.json"
+      max_age: 90000
+      message: "{{.title}} completed ({{.start}} - {{.finish}})"
+      metrics:
+        - name: changed_files
+          key: log
+          regex: 'Num of changed files \((\d+)\)'
+          unit: count
+      ok-rules:
+        - when: { key: success, equals: true }
+          message: "{{.title}} failed: {{last .log}}"
+      warn-rules:
+        - when: { key: log, matches: 'Skipped' }
+          message: '{{.title}}: {{grep "Skipped" .log | join " / "}}'
+```
+
+設定の不明なキー（typo）、不正な正規表現・テンプレートは起動時にエラーとし、そのチェックはスキップされます。`ops-worker --checks <checks.yaml> <check名>` でサーバに送信せずに結果を確認できます。
+
+---
+
 ## 6. 送信仕様
 
 ### 6.1 状態チェック結果の送信
@@ -644,7 +725,8 @@ ops-worker/
 │   ├── memory.go
 │   ├── process.go
 │   ├── docker.go
-│   └── external.go
+│   ├── external.go
+│   └── jsonfile.go
 ├── config/
 │   ├── config.go        # Config構造体、メイン設定YAMLパース
 │   └── checks.go        # ChecksConfig構造体、チェック定義YAMLパース
@@ -673,7 +755,7 @@ ops-worker/
 | フラグ | 説明 | デフォルト |
 |---|---|---|
 | `-config` | メイン設定ファイルパス | `/etc/ops-worker/config.yaml` |
-| `-checks` | チェック定義ファイルパス (指定時はconfig.yamlの`checks_file`より優先) | - |
+| `-checks` | チェック定義ファイルパス (サービスモードではconfig.yamlの`checks_file`より優先。単発/送信モードでは引数をこのファイル内のチェック名として実行) | - |
 | `-version` | バージョン情報を表示して終了 | - |
 
 ---

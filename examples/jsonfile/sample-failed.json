@@ -1,0 +1,15 @@
+{
+  "title": "Nightly Backup",
+  "start": "2026-11-29 02:00:04",
+  "finish": "2026-11-29 02:09:37",
+  "success": false,
+  "log": [
+    "Scan: Num of scanned files (48305), Num of changed files (1610)",
+    "Cleanup: Num of expired snapshots (2), Num of removed files (0)",
+    "Transfer: Num of transferred files (1606)",
+    "Transfer: Skipped (permission denied): /srv/share/hr/payroll.xlsx",
+    "Transfer: Skipped (file locked): /srv/db/app.sqlite, /srv/db/app.sqlite-wal",
+    "Transfer: Skipped (path too long): /srv/share/projects/2026/archive/report_final_v2.docx",
+    "Store: Error: destination disk is full"
+  ]
+}

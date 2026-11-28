@@ -34,3 +34,35 @@ checks:
       command: "/usr/local/bin/my-check.sh"
       args: []
       timeout: 10
+
+  # Evaluate a JSON file written by a batch job.
+  #   ok-rules    : all must match for ok; each one that does not -> error
+  #   warn-rules  : any match -> warn
+  #   error-rules : any match -> error
+  # The status is the most severe one, and all messages are joined.
+  # message / labels are Go templates over the JSON. See docs/jsonfile.md.
+  - name: nightly-backup
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: "/var/lib/backup/result.json"
+      max_age: 90000   # seconds; error if the file is older (optional)
+      message: "{{.title}} completed ({{.start}} - {{.finish}})"
+      labels:
+        title: "{{.title}}"
+        finished_at: "{{.finish}}"
+      metrics:
+        - name: changed_files
+          key: log
+          regex: 'Num of changed files \((\d+)\)'
+          unit: count
+      ok-rules:
+        - when:
+            key: success
+            equals: true
+          message: "{{.title}} failed: {{last .log}}"
+      warn-rules:
+        - when:
+            key: log
+            matches: 'Skipped'
+          message: '{{.title}}: {{grep "Skipped" .log | join " / "}}'

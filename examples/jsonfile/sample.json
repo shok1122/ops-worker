@@ -1,0 +1,15 @@
+{
+  "title": "Nightly Backup",
+  "start": "2026-11-28 02:00:05",
+  "finish": "2026-11-28 02:14:51",
+  "success": true,
+  "log": [
+    "Scan: Num of scanned files (48210), Num of changed files (1537)",
+    "Cleanup: Num of expired snapshots (3), Num of removed files (0)",
+    "Transfer: Num of transferred files (1530)",
+    "Transfer: Skipped (permission denied): /srv/share/hr/payroll.xlsx",
+    "Transfer: Skipped (file locked): /srv/db/app.sqlite, /srv/db/app.sqlite-wal, /srv/db/app.sqlite-shm, /srv/mail/queue.db, /srv/mail/queue.db-journal, /var/lib/redis/dump.rdb",
+    "Store: Catalog (Update: 1, Insert: 36)",
+    "Store: Index (Update: 136, Insert: 0)"
+  ]
+}

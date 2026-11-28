@@ -1,0 +1,164 @@
+# jsonfile チェックの実行例。docs/jsonfile.md の例と対応しています。
+#
+# リポジトリのルートで実行してください（path はカレントディレクトリからの相対パス）:
+#   go build -o ops-worker .
+#   ./ops-worker --checks examples/jsonfile/checks.yaml nightly-backup
+#
+# --checks を付けた単発実行はサーバに送信せず、結果を標準出力に表示するだけです。
+
+checks:
+  # ---- 実用例 ---------------------------------------------------------------
+  # ok-rules    : すべて満たせば ok。満たさないものがあれば error（満たさなかったものを表示）
+  # warn-rules  : どれか1つでも当てはまれば warn
+  # error-rules : どれか1つでも当てはまれば error
+  # 複数当てはまったら status は重い方（ok < warn < error）、メッセージは全部。
+  - name: nightly-backup
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options: &backup
+      path: examples/jsonfile/sample.json
+      # max_age: 90000   # 本番では指定推奨。ファイルが 25 時間更新されなければ error
+      message: '{{.title}} completed ({{.start}} - {{.finish}})'
+      labels:
+        title: '{{.title}}'
+        finished_at: '{{.finish}}'
+      metrics:
+        - name: scanned_files
+          key: log
+          regex: 'Num of scanned files \((\d+)\)'
+          unit: count
+        - name: changed_files
+          key: log
+          regex: 'Num of changed files \((\d+)\)'
+          unit: count
+        - name: transferred_files
+          key: log
+          regex: 'Num of transferred files \((\d+)\)'
+          unit: count
+      ok-rules:
+        - when:                # success が true であること
+            key: success
+            equals: true
+          message: '{{.title}} failed: {{last .log}}'
+        - when:                # ログに Error がないこと（message なし → 条件と実際の値を表示）
+            not:
+              key: log
+              matches: 'Error'
+      warn-rules:
+        - when:                # スキップしたファイルがある
+            key: log
+            matches: 'Skipped'
+          message: |-
+            {{.title}}: skipped x{{len (grep "Skipped" .log)}}
+            {{- range grep "Skipped" .log}}
+            - {{replace "^Transfer: Skipped " "" .}}
+            {{- end}}
+      error-rules:
+        - when:                # 変更ファイルが多すぎる
+            metric: changed_files
+            gte: 10000
+          message: 'Too many changed files: {{capture `Num of changed files \((\d+)\)` .log}}'
+
+  # 同じ設定を失敗時のサンプルに適用したもの（<<: *backup で上の options を引き継ぎ、path だけ上書き）
+  - name: nightly-backup-failed
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      <<: *backup
+      path: examples/jsonfile/sample-failed.json
+
+  # ---- 機能ごとのデモ ----------------------------------------------------------
+
+  # 条件のデモ: warn-rules に並べ、当てはまったルールのメッセージだけが出力される
+  - name: demo-conditions
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample.json
+      metrics:
+        - {name: changed_files, key: log, regex: 'Num of changed files \((\d+)\)'}
+      warn-rules:
+        - {message: 'exists: success',                when: {key: success, exists: true}}
+        - {message: 'exists false: error',            when: {key: error, exists: false}}
+        - {message: 'equals: success == true',        when: {key: success, equals: true}}
+        - {message: 'equals: title',                  when: {key: title, equals: Nightly Backup}}
+        - {message: 'not_equals: success != true',    when: {key: success, not_equals: true}}
+        - {message: 'contains: log has the line',     when: {key: log, contains: 'Transfer: Num of transferred files (1530)'}}
+        - {message: 'contains: log has "transferred"', when: {key: log, contains: transferred}}
+        - {message: 'contains: title has "Backup"',   when: {key: title, contains: Backup}}
+        - {message: 'matches: Skipped',               when: {key: log, matches: 'Skipped'}}
+        - {message: 'matches: last line Insert>0',    when: {key: log.-1, matches: 'Insert: [1-9]'}}
+        - {message: 'gte: changed_files >= 1000',     when: {metric: changed_files, gte: 1000}}
+        - {message: 'lt: changed_files < 100',        when: {metric: changed_files, lt: 100}}
+        - {message: 'all: success and skipped',       when: {all: [{key: success, equals: true}, {key: log, matches: 'Skipped'}]}}
+        - {message: 'not: nothing skipped',           when: {not: {key: log, matches: 'Skipped'}}}
+
+  # ok-rules のデモ: message のない ok-rules を満たさないと、条件と実際の値が表示される
+  - name: demo-ok-rules
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample.json
+      metrics:
+        - {name: changed_files, key: log, regex: 'Num of changed files \((\d+)\)'}
+      ok-rules:
+        - when: {key: success, equals: true}                 # 満たす → 何も出ない
+        - when: {key: title, equals: Weekly Backup}          # 満たさない
+        - when: {key: host, exists: true}                    # 満たさない（キーがない）
+        - when: {metric: changed_files, lt: 1000}            # 満たさない
+        - when: {not: {key: log, matches: 'Skipped'}}        # 満たさない
+        - when: {key: success, equals: true}                 # message があればそれを表示
+          message: 'never shown (this rule is met)'
+        - when: {key: log, matches: 'Catalog \(Update: \d+, Insert: 0\)'}
+          message: 'Catalog was updated: {{grep "^Store: Catalog" .log | join ""}}'
+
+  # メトリクス抽出のデモ
+  - name: demo-metrics
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample.json
+      metrics:
+        - name: scanned_files            # 配列の中から正規表現に一致する要素を探し、( ) の中を数値に
+          key: log
+          regex: 'Num of scanned files \((\d+)\)'
+          unit: count
+        - name: catalog_insert
+          key: log
+          regex: 'Catalog \(Update: \d+, Insert: (\d+)\)'
+          unit: count
+        - name: index_update             # ( ) がなければ一致した部分全体（最初の数字 136）
+          key: log.-1
+          regex: '\d+'
+          unit: count
+        - name: success                  # bool は 1 / 0
+          key: success
+          unit: bool
+        - name: log_lines                # 配列は要素数
+          key: log
+          unit: count
+        - name: deleted_files            # 一致しなければ送信されない
+          key: log
+          regex: 'Num of deleted files \((\d+)\)'
+          unit: count
+
+  # テンプレートのデモ
+  - name: demo-templates
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample.json
+      message: |-
+        title:      {{.title}}
+        index:      {{index .log 2}}
+        len:        {{len .log}}
+        count:      {{len (grep "Skipped" .log)}}
+        first:      {{first .log}}
+        last:       {{last .log}}
+        grep+join:  {{grep "^Store" .log | join " / "}}
+        capture:    {{capture `scanned files \((\d+)\)` .log}}
+        replace:    {{last .log | replace "^Store: " ""}}
+        printf:     {{printf "%s: %d lines" .title (len .log)}}
+        if:         {{if .success}}success{{else}}failure{{end}}
+        with:       {{with .nope}}{{.}}{{else}}N/A{{end}}
+        range:      {{range grep "Skipped" .log}}[{{capture `\(([^)]+)\)` .}}]{{end}}
