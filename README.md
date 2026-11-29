@@ -74,7 +74,7 @@ ops-worker --send --checks /etc/ops-worker/checks.yaml nightly-backup
 
 ### サービスモード
 
-cron スケジュールでチェックを実行するサービスとして常駐します（設定ファイルが必要です）。
+常駐して、checks.yaml に cron 形式（5フィールド）で書いたスケジュールに従ってチェックを実行します。スケジュールは ops-worker 自身が管理するので、OS の cron は使いません（設定ファイルが必要です）。通常は systemd サービスとして起動します（[systemd](#systemd) を参照）。
 
 ```bash
 ops-worker --service
