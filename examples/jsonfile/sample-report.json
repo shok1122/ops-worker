@@ -1,0 +1,26 @@
+{
+  "_metadata": {
+    "os_update":         { "title": "OSアップデート状況" },
+    "os_update.total":   { "title": "対象端末数", "unit": "台" },
+    "os_update.ng":      { "title": "未更新端末数", "unit": "台", "description": "OSが最新でない端末の数" },
+    "vuln_host":         { "title": "脆弱性のある端末" },
+    "vuln_host.total":   { "title": "対象端末数", "unit": "台" },
+    "vuln_host.ng":      { "title": "脆弱性のある端末数", "unit": "台" }
+  },
+  "os_update": {
+    "total": 1100,
+    "ng": 34,
+    "ng_hosts": [
+      { "status": "Error", "count": 30, "ip_addresses": ["192.0.2.1", "192.0.2.2", "192.0.2.3"] },
+      { "status": "Pending", "count": 4, "ip_addresses": ["192.0.2.41", "192.0.2.42"] }
+    ]
+  },
+  "vuln_host": {
+    "total": 1100,
+    "ng": 3,
+    "ng_hosts": [
+      { "status": "Vulnerable", "elapsed_days": 120, "count": 2, "ip_addresses": ["198.51.100.10", "198.51.100.11"] },
+      { "status": "Vulnerable", "elapsed_days": null, "count": 1, "ip_addresses": ["198.51.100.20"] }
+    ]
+  }
+}

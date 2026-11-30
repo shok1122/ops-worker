@@ -24,6 +24,7 @@ func TestJSONFile_Examples(t *testing.T) {
 		"demo-ok-rules":         "error",
 		"demo-metrics":          "ok",
 		"demo-templates":        "ok",
+		"demo-markdown":         "ok",
 	}
 	if len(cfg.Checks) != len(want) {
 		t.Errorf("got %d example checks, want %d (update this test)", len(cfg.Checks), len(want))

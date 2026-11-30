@@ -162,3 +162,14 @@ checks:
         if:         {{if .success}}success{{else}}failure{{end}}
         with:       {{with .nope}}{{.}}{{else}}N/A{{end}}
         range:      {{range grep "Skipped" .log}}[{{capture `\(([^)]+)\)` .}}]{{end}}
+
+  # Markdown のデモ: オブジェクトをそのまま出力すると、_metadata の title / unit を使った Markdown になる
+  - name: demo-markdown
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample-report.json
+      message_format: markdown
+      message: |-
+        {{.os_update}}
+        {{.vuln_host}}

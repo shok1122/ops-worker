@@ -27,13 +27,15 @@ import (
 //
 // The messages of all failed ok-rules and matched error/warn rules are
 // joined. The message / labels are rendered with text/template using the
-// JSON data as the root object.
+// JSON data as the root object. With message_format: markdown, objects and
+// arrays printed by a message are rendered as Markdown (jsonfile_markdown.go).
 type JSONFileChecker struct {
 	name       string
 	path       string
 	maxAge     time.Duration
 	message    *template.Template
 	separator  string
+	markdown   bool
 	labels     map[string]*template.Template
 	metrics    []metricExtractor
 	okRules    []rule
@@ -48,6 +50,7 @@ type jsonFileOptions struct {
 	MaxAge           int               `yaml:"max_age"`
 	Message          string            `yaml:"message"`
 	MessageSeparator *string           `yaml:"message_separator"`
+	MessageFormat    string            `yaml:"message_format"`
 	Labels           map[string]string `yaml:"labels"`
 	Metrics          []metricSpec      `yaml:"metrics"`
 	OkRules          []ruleSpec        `yaml:"ok-rules"`
@@ -144,8 +147,15 @@ func NewJSONFileChecker(name string, options map[string]interface{}) (*JSONFileC
 	if opts.MessageSeparator != nil {
 		c.separator = *opts.MessageSeparator
 	}
+	switch opts.MessageFormat {
+	case "", "text":
+	case "markdown":
+		c.markdown = true
+	default:
+		return nil, fmt.Errorf("message_format: unknown format %q (use text or markdown)", opts.MessageFormat)
+	}
 
-	if c.message, err = parseTemplate("message", opts.Message); err != nil {
+	if c.message, err = c.parseMessage("message", opts.Message); err != nil {
 		return nil, err
 	}
 	for k, v := range opts.Labels {
@@ -170,20 +180,20 @@ func NewJSONFileChecker(name string, options map[string]interface{}) (*JSONFileC
 		c.metrics = append(c.metrics, ext)
 	}
 
-	if c.okRules, err = compileRules("ok-rules", opts.OkRules); err != nil {
+	if c.okRules, err = c.compileRules("ok-rules", opts.OkRules); err != nil {
 		return nil, err
 	}
-	if c.warnRules, err = compileRules("warn-rules", opts.WarnRules); err != nil {
+	if c.warnRules, err = c.compileRules("warn-rules", opts.WarnRules); err != nil {
 		return nil, err
 	}
-	if c.errorRules, err = compileRules("error-rules", opts.ErrorRules); err != nil {
+	if c.errorRules, err = c.compileRules("error-rules", opts.ErrorRules); err != nil {
 		return nil, err
 	}
 
 	return c, nil
 }
 
-func compileRules(list string, specs []ruleSpec) ([]rule, error) {
+func (c *JSONFileChecker) compileRules(list string, specs []ruleSpec) ([]rule, error) {
 	var rules []rule
 	for i, r := range specs {
 		name := fmt.Sprintf("%s[%d]", list, i)
@@ -195,7 +205,7 @@ func compileRules(list string, specs []ruleSpec) ([]rule, error) {
 		if compiled.when, err = compileCondition(*r.When); err != nil {
 			return nil, fmt.Errorf("%s.when: %w", name, err)
 		}
-		if compiled.message, err = parseTemplate(name+".message", r.Message); err != nil {
+		if compiled.message, err = c.parseMessage(name+".message", r.Message); err != nil {
 			return nil, err
 		}
 		rules = append(rules, compiled)
@@ -388,6 +398,16 @@ func decodeValueOp(n yaml.Node) (valueOp, error) {
 	return valueOp{set: true, value: normalizeValue(v)}, nil
 }
 
+// parseMessage parses a message template. With message_format: markdown,
+// every value it prints goes through the Markdown formatter first.
+func (c *JSONFileChecker) parseMessage(name, text string) (*template.Template, error) {
+	t, err := parseTemplate(name, text)
+	if t != nil && c.markdown {
+		pipeOutputs(t, markdownFunc)
+	}
+	return t, err
+}
+
 func parseTemplate(name, text string) (*template.Template, error) {
 	if text == "" {
 		return nil, nil
@@ -428,6 +448,14 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return fail("failed to parse file as JSON: %v", err)
 	}
+	var doc *jsonDoc // only for message_format: markdown
+	if c.markdown {
+		// Decoded again to keep the key order, which maps lose.
+		if doc, err = decodeJSONDoc(raw); err != nil {
+			return fail("failed to parse file as JSON: %v", err)
+		}
+		data = doc.root
+	}
 
 	metrics := []Metric{}
 	metricValues := map[string]float64{}
@@ -448,7 +476,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 			continue
 		}
 		status = "error"
-		text, err := render(r.message, data)
+		text, err := render(r.message, data, doc)
 		if err != nil {
 			return fail("rendering ok-rules[%d].message: %v", i, err)
 		}
@@ -464,7 +492,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 			continue
 		}
 		status = "error"
-		text, err := render(r.message, data)
+		text, err := render(r.message, data, doc)
 		if err != nil {
 			return fail("rendering error-rules[%d].message: %v", i, err)
 		}
@@ -479,7 +507,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 		if status == "ok" {
 			status = "warn"
 		}
-		text, err := render(r.message, data)
+		text, err := render(r.message, data, doc)
 		if err != nil {
 			return fail("rendering warn-rules[%d].message: %v", i, err)
 		}
@@ -491,13 +519,13 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 	var message string
 	if msgs := append(errMsgs, warnMsgs...); len(msgs) > 0 {
 		message = strings.Join(msgs, c.separator)
-	} else if message, err = render(c.message, data); err != nil {
+	} else if message, err = render(c.message, data, doc); err != nil {
 		return fail("rendering message: %v", err)
 	}
 
 	labels := map[string]string{}
 	for k, t := range c.labels {
-		v, err := render(t, data)
+		v, err := render(t, data, nil)
 		if err != nil {
 			return fail("rendering label %q: %v", k, err)
 		}
@@ -516,9 +544,20 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 	}
 }
 
-func render(t *template.Template, data interface{}) (string, error) {
+// render executes t. doc is given for message templates with
+// message_format: markdown and is what their Markdown formatter reads.
+func render(t *template.Template, data interface{}, doc *jsonDoc) (string, error) {
 	if t == nil {
 		return "", nil
+	}
+	if doc != nil {
+		// Bind the formatter to this document on a copy of the template, so
+		// that concurrent runs do not share it.
+		var err error
+		if t, err = t.Clone(); err != nil {
+			return "", err
+		}
+		t.Funcs(template.FuncMap{markdownFunc: doc.markdown})
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {

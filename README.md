@@ -168,7 +168,7 @@ checks:
 | `process` | プロセスの稼働チェック | `process_name` |
 | `docker` | Docker コンテナのチェック | `container_name` |
 | `external` | 外部コマンド | `command`, `args`, `timeout` |
-| `jsonfile` | JSON ファイルをルールで評価 | `path`, `max_age`, `ok-rules`, `warn-rules`, `error-rules`, `message`, `labels`, `metrics`（下記参照） |
+| `jsonfile` | JSON ファイルをルールで評価 | `path`, `max_age`, `ok-rules`, `warn-rules`, `error-rules`, `message`, `message_format`, `labels`, `metrics`（下記参照） |
 
 ### external チェックの出力形式
 
@@ -260,6 +260,7 @@ JSON ファイル（バッチ処理の結果ファイルなど）を読み込み
 | `*-rules[].message` | メッセージのテンプレート。ok-rules は満たさなかったとき、warn-rules / error-rules は当てはまったときに結果へ追加する |
 | `message` | 既定のメッセージのテンプレート。どのルールからもメッセージが得られなかったとき（正常時など）に使う |
 | `message_separator` | 複数のメッセージをつなぐ区切り文字（既定: 改行 `"\n"`） |
+| `message_format` | `markdown` にすると、メッセージで出力したオブジェクト・配列（`{{.os_update}}`）を、JSON の `_metadata` の title / unit を使った Markdown にする（既定: `text`。[docs/jsonfile.md](docs/jsonfile.md#910-markdown-で出力するmessage_format) を参照） |
 | `labels` | ラベル名 → テンプレートの対応。`path` は常に付く |
 | `metrics[]` | `name`、`key`、`regex`（任意）、`unit`（任意）（下記参照） |
 

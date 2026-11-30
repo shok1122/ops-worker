@@ -440,6 +440,7 @@ type Checker interface {
 | error-rules | []rule | どれか1つでも当てはまれば error | [] |
 | message | string | メッセージテンプレート（どのルールからもメッセージが得られない場合に使用） | "" |
 | message_separator | string | 複数のメッセージの区切り文字 | `"\n"` |
+| message_format | string | `text` / `markdown`。`markdown` ではメッセージで出力したオブジェクト・配列を Markdown にする | `text` |
 | labels | map | ラベル名 → テンプレート。`path` は自動付与 | {} |
 | metrics | []metric | JSONから抽出するメトリクス | [] |
 
@@ -475,6 +476,8 @@ type Checker interface {
 **metric:** `name`, `key`, `regex`(任意), `unit`(任意)。`regex` 指定時は最初に一致した要素のキャプチャグループ1（なければ一致全体）を数値として取得。未指定時は数値はそのまま、bool は 1/0、配列・オブジェクトは要素数。取得できない場合は送信しない。
 
 **テンプレート:** Go `text/template`。ルートはJSONデータ（`{{.title}}`）。追加関数: `grep`, `join`, `first`, `last`, `capture`, `replace`。
+
+**Markdown 出力 (`message_format: markdown`):** `message` / `*-rules[].message` で出力した値がオブジェクト・配列なら Markdown に変換する（それ以外の値と `labels` は変換しない）。オブジェクトは見出し（`#`、子は1段ずつ下げる。6段まで）、スカラーは `値 単位`、配列は箇条書き（要素のオブジェクトは1キー1行の `key: value`、2行目以降は字下げ）。見出しと単位は、値を含むオブジェクトのうち最も近い `_metadata` の、そこからの相対パス（`"os_update.total": {"title": ..., "unit": ...}`）のエントリから取る（なければキー名）。キーは JSON に書かれた順に出力する。
 
 **設定例:** バックアップジョブの結果ファイルで、`success` が true でも、ログに `Skipped`（スキップしたファイル）があれば `warn` とする。
 

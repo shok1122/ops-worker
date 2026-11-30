@@ -194,6 +194,7 @@ Nightly Backup: skipped x3
 | `*-rules[].message` | | メッセージ（テンプレート）。ok-rules は満たさなかったとき、warn-rules / error-rules は当てはまったときに出す |
 | `message` | | どのルールからもメッセージが出なかったとき（正常時など）のメッセージ（テンプレート） |
 | `message_separator` | | 複数のメッセージをつなぐ文字。既定は改行 |
+| `message_format` | | `markdown` にすると、メッセージで出力したオブジェクト・配列を Markdown にする（[9.10](#910-markdown-で出力するmessage_format)）。既定は `text` |
 | `labels` | | ラベル名 → テンプレート。`path` は自動で付く |
 | `metrics` | | 抽出するメトリクスのリスト（[8](#8-メトリクス)） |
 | `metrics[].name` | ○ | メトリクス名 |
@@ -652,6 +653,119 @@ with:       N/A
 range:      [permission denied][file locked]
 ```
 
+### 9.10 Markdown で出力する（message_format）
+
+`message_format: markdown` を指定すると、メッセージ（`message` と `*-rules[].message`）でオブジェクトや配列をそのまま出力したとき（`{{.os_update}}`）に、Markdown に変換します。見出しと単位は JSON の `_metadata` から取ります。
+
+[sample-report.json](../examples/jsonfile/sample-report.json)（一部）:
+
+```json
+{
+  "_metadata": {
+    "os_update":       { "title": "OSアップデート状況" },
+    "os_update.total": { "title": "対象端末数", "unit": "台" },
+    "os_update.ng":    { "title": "未更新端末数", "unit": "台", "description": "OSが最新でない端末の数" },
+    ...
+  },
+  "os_update": {
+    "total": 1100,
+    "ng": 34,
+    "ng_hosts": [
+      { "status": "Error", "count": 30, "ip_addresses": ["192.0.2.1", "192.0.2.2", "192.0.2.3"] },
+      { "status": "Pending", "count": 4, "ip_addresses": ["192.0.2.41", "192.0.2.42"] }
+    ]
+  },
+  "vuln_host": { ... }
+}
+```
+
+```yaml
+message_format: markdown
+message: '{{.os_update}}'
+```
+
+結果:
+
+```markdown
+# OSアップデート状況
+## 対象端末数
+1100 台
+## 未更新端末数
+34 台
+## ng_hosts
+- status: Error
+  count: 30
+  ip_addresses: [192.0.2.1, 192.0.2.2, 192.0.2.3]
+- status: Pending
+  count: 4
+  ip_addresses: [192.0.2.41, 192.0.2.42]
+```
+
+変換のしかた:
+
+| 値 | 出力 |
+|---|---|
+| オブジェクト | タイトルを `#` 見出しにし、その下に各キーを1段下の見出し（`##`、`###`、…）で並べる。キーは JSON に書かれた順 |
+| 数値・文字列・true/false | 値。単位があれば `1100 台` のように後ろに付ける |
+| null | `null` |
+| 配列 | 箇条書き（`- `）。1要素が1項目 |
+| 配列の要素のオブジェクト | 1キー1行の `キー: 値`。2つ目以降のキーは `- ` の位置に合わせて字下げする。値の中の配列は `[a, b]`、オブジェクトは `{キー: 値}` |
+| 7段目より深い値 | 見出しにせず `タイトル: 値` の1行（Markdown の見出しは6段まで） |
+
+`_metadata` の書き方:
+
+- キーは、`_metadata` を持つオブジェクトから見た `.` 区切りのパスです（`os_update.total`）。`title` を見出しに、`unit` を単位に使います。`description` などそれ以外の項目は出力しません。
+- `_metadata` にないキーは、キー名がそのまま見出しになります（上の `ng_hosts`）。
+- `_metadata` 自体は出力しません。
+- `_metadata` はどの階層に置いても、その下の値に使われます。たとえば `{"detail": {"_metadata": {...}, "os_update": {...}}}` なら、`{{.detail.os_update}}` で上と同じ結果になります。
+
+書き方による違い:
+
+| 書き方 | 結果 |
+|---|---|
+| `{{.os_update}}` | 上の結果 |
+| `{{.os_update.ng_hosts}}` | `# ng_hosts` の下に箇条書き |
+| `{{index .os_update.ng_hosts 0}}` | `status: Error, count: 30, ip_addresses: [192.0.2.1, 192.0.2.2, 192.0.2.3]`（見出しなし・1行） |
+| `{{.}}` | JSON 全体。最上位のキーがそれぞれ `#` 見出しになる |
+| `{{.os_update.total}}` | `1100`（オブジェクト・配列以外はこれまでどおり。単位も付かない） |
+
+- テキストやほかの値と混ぜて書けます。`range` の中で `{{.}}` と書くと、要素ごとに `status: Error, ...` の1行になります。
+- `labels` は対象外です（これまでどおり）。
+- `message_format` を指定しない（または `text`）ときは、オブジェクトはこれまでどおり `map[...]` の形で出力されます。
+- 配列の要素は、表示が右端で折り返されても `- ` で区切りがわかります。改行を `<br>` として扱わない Markdown 表示では、1つの要素の中のキーは1行につながって表示されます。
+
+`demo-markdown` は2つのオブジェクトを続けて出力する例です。`vuln_host` の2つ目の要素は `elapsed_days` が `null` です。
+
+```bash
+./ops-worker --checks examples/jsonfile/checks.yaml demo-markdown
+```
+
+```yaml
+message_format: markdown
+message: |-
+  {{.os_update}}
+  {{.vuln_host}}
+```
+
+```markdown
+# OSアップデート状況
+（上と同じ）
+# 脆弱性のある端末
+## 対象端末数
+1100 台
+## 脆弱性のある端末数
+3 台
+## ng_hosts
+- status: Vulnerable
+  elapsed_days: 120
+  count: 2
+  ip_addresses: [198.51.100.10, 198.51.100.11]
+- status: Vulnerable
+  elapsed_days: null
+  count: 1
+  ip_addresses: [198.51.100.20]
+```
+
 ---
 
 ## 10. ファイルのエラーと鮮度（max_age）
@@ -680,6 +794,7 @@ range:      [permission denied][file locked]
 | 正規表現の誤り（`'Skipped ('`） | ``error-rules[0].when: matches: invalid regex: error parsing regexp: missing closing ): `Skipped (` `` |
 | `when` がない | `warn-rules[0]: when is required` |
 | 演算子がない（`{key: log}`） | `ok-rules[0].when: no operator given for "log" (use exists, equals, ...)` |
+| `message_format` の値の誤り（`html`） | `message_format: unknown format "html" (use text or markdown)` |
 | テンプレートの閉じ忘れ（`'{{.title'`） | `ok-rules[0].message: invalid template: template: ok-rules[0].message:1: unclosed action` |
 | テンプレートをクォートしていない | `parsing checks file: yaml: invalid map key: ...` |
 | 正規表現をダブルクォートで囲んだ | `parsing checks file: yaml: line N: found unknown escape character` |
