@@ -63,6 +63,7 @@ type metricSpec struct {
 	Key   string `yaml:"key"`
 	Regex string `yaml:"regex"`
 	Unit  string `yaml:"unit"`
+	Group string `yaml:"group"`
 }
 
 type ruleSpec struct {
@@ -92,10 +93,11 @@ type conditionSpec struct {
 // ---- compiled form ----
 
 type metricExtractor struct {
-	name string
-	key  string
-	re   *regexp.Regexp
-	unit string
+	name  string
+	key   string
+	re    *regexp.Regexp
+	unit  string
+	group string
 }
 
 type rule struct {
@@ -171,7 +173,7 @@ func NewJSONFileChecker(name string, options map[string]interface{}) (*JSONFileC
 		if m.Key == "" {
 			return nil, fmt.Errorf("metrics[%d] (%s): key is required", i, m.Name)
 		}
-		ext := metricExtractor{name: m.Name, key: m.Key, unit: m.Unit}
+		ext := metricExtractor{name: m.Name, key: m.Key, unit: m.Unit, group: m.Group}
 		if m.Regex != "" {
 			if ext.re, err = regexp.Compile(m.Regex); err != nil {
 				return nil, fmt.Errorf("metrics[%d] (%s): invalid regex: %w", i, m.Name, err)
@@ -461,7 +463,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 	metricValues := map[string]float64{}
 	for _, m := range c.metrics {
 		if v, ok := m.extract(data); ok {
-			metrics = append(metrics, Metric{Name: m.name, Value: v, Unit: m.unit})
+			metrics = append(metrics, Metric{Name: m.name, Value: v, Unit: m.unit, Group: m.group})
 			metricValues[m.name] = v
 		}
 	}

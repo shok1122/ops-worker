@@ -178,7 +178,7 @@ checks:
 {
   "status": "ok",
   "message": "all good",
-  "metrics": [{"name": "value", "value": 42.0, "unit": "count"}],
+  "metrics": [{"name": "value", "value": 42.0, "unit": "count", "group": "queue"}],
   "labels": {"key": "value"}
 }
 ```
@@ -262,7 +262,7 @@ JSON ファイル（バッチ処理の結果ファイルなど）を読み込み
 | `message_separator` | 複数のメッセージをつなぐ区切り文字（既定: 改行 `"\n"`） |
 | `message_format` | `markdown` にすると、メッセージで出力したオブジェクト・配列（`{{.os_update}}`）を、JSON の `_metadata` の title / unit を使った Markdown にする（既定: `text`。[docs/jsonfile.md](docs/jsonfile.md#910-markdown-で出力するmessage_format) を参照） |
 | `labels` | ラベル名 → テンプレートの対応。`path` は常に付く |
-| `metrics[]` | `name`、`key`、`regex`（任意）、`unit`（任意）（下記参照） |
+| `metrics[]` | `name`、`key`、`regex`（任意）、`unit`（任意）、`group`（任意）（下記参照） |
 
 不明なキーは起動時にエラーになるため、`matchs` のようなつづり間違いは、黙って一致しないままになるのではなくエラーとして報告されます。ファイルがない・読めない、または JSON として不正な場合は `error` になります。
 
@@ -335,6 +335,8 @@ when:
 - `regex` なし: 数値はそのまま、`true` / `false` は 1 / 0、数字だけの文字列は数値に変換、配列・オブジェクトは要素数
 
 値を取り出せなかったメトリクスは送信されません。取り出したメトリクスは、条件の中で `metric: <名前>` として使えます。
+
+`group` を付けると、OpsBoard で同じグループのメトリクスが見出しの下にまとめて表示されます（表示のためだけのもので、メトリクス名はグループによらずチェック内で一意にしてください。[docs/jsonfile.md](docs/jsonfile.md#81-グループgroup) を参照）。
 
 #### テンプレート
 

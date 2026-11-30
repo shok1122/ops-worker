@@ -20,6 +20,10 @@ type Metric struct {
 	Name  string  `json:"name"`
 	Value float64 `json:"value"`
 	Unit  string  `json:"unit"`
+	// Group is an optional display grouping used by the server to show
+	// related metrics together. It does not affect the metric's identity:
+	// names must still be unique within a check.
+	Group string `json:"group,omitempty"`
 }
 
 type Checker interface {

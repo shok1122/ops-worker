@@ -2,6 +2,7 @@ package checker
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +96,43 @@ func TestJSONFile_WarnOnSkipped(t *testing.T) {
 	}
 	if r.Error != "" {
 		t.Errorf("error = %q, want empty", r.Error)
+	}
+}
+
+// group is passed through to the result, and omitted from the JSON sent to
+// the server when it is not set.
+func TestJSONFile_MetricGroup(t *testing.T) {
+	opts := `
+metrics:
+  - {name: scanned_files, key: log, regex: 'Num of scanned files \((\d+)\)', unit: count, group: files}
+  - {name: success, key: success, unit: bool}
+  - {name: changed_files, key: log, regex: 'Num of changed files \((\d+)\)', unit: count, group: files}
+`
+	r := run(t, backupJSON, opts)
+
+	want := []Metric{
+		{Name: "scanned_files", Value: 48210, Unit: "count", Group: "files"},
+		{Name: "success", Value: 1, Unit: "bool"},
+		{Name: "changed_files", Value: 1537, Unit: "count", Group: "files"},
+	}
+	if len(r.Metrics) != len(want) {
+		t.Fatalf("metrics = %+v", r.Metrics)
+	}
+	for i := range want {
+		if r.Metrics[i] != want[i] {
+			t.Errorf("metrics[%d] = %+v, want %+v", i, r.Metrics[i], want[i])
+		}
+	}
+
+	b, err := json.Marshal(r.Metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJSON := `[{"name":"scanned_files","value":48210,"unit":"count","group":"files"},` +
+		`{"name":"success","value":1,"unit":"bool"},` +
+		`{"name":"changed_files","value":1537,"unit":"count","group":"files"}]`
+	if string(b) != wantJSON {
+		t.Errorf("json =\n  %s\nwant\n  %s", b, wantJSON)
 	}
 }
 

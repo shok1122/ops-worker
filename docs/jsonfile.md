@@ -201,6 +201,7 @@ Nightly Backup: skipped x3
 | `metrics[].key` | ○ | 値の場所（[5](#5-キー値の場所の指定)） |
 | `metrics[].regex` | | 文字列から数値を取り出す正規表現 |
 | `metrics[].unit` | | 単位（`count`, `percent`, `bool` など。自由） |
+| `metrics[].group` | | 表示上のグループ名。OpsBoard で同じグループのメトリクスを見出しの下にまとめて表示する（[8.1](#81-グループgroup)） |
 
 ---
 
@@ -476,6 +477,50 @@ metrics:
     regex: 'Num of deleted files \((\d+)\)'
     unit: count
 ```
+
+### 8.1 グループ（group）
+
+メトリクスが多いときは `group` を付けると、OpsBoard のチェック結果カードで、同じグループのメトリクスが見出しの下にまとまって表示されます。グループ名は自由な文字列で、そのまま見出しになります。
+
+- `group` は表示のためだけのものです。値の取り出しや条件（`metric: <名前>`）には影響しません。
+- メトリクス名は、グループが違っても**チェック内で重複させないでください**。OpsBoard のアラートはチェック名とメトリクス名で値を特定します。
+- `group` のないメトリクスは `group` キーなしで送られ、OpsBoard ではグループの前に見出しなしで表示されます。
+- グループの並びは、各グループのメトリクスが最初に出てくる順です。
+
+`demo-metric-groups` の例と結果:
+
+```yaml
+metrics:
+  - {name: success,           key: success, unit: bool}     # group なし
+  - {name: scanned_files,     key: log, regex: 'Num of scanned files \((\d+)\)',      unit: count, group: ファイル数}
+  - {name: changed_files,     key: log, regex: 'Num of changed files \((\d+)\)',      unit: count, group: ファイル数}
+  - {name: transferred_files, key: log, regex: 'Num of transferred files \((\d+)\)',  unit: count, group: ファイル数}
+  - {name: catalog_insert,    key: log, regex: 'Catalog \(Update: \d+, Insert: (\d+)\)', unit: count, group: ストア}
+  - {name: index_update,      key: log, regex: 'Index \(Update: (\d+)',               unit: count, group: ストア}
+```
+
+```json
+"metrics": [
+  { "name": "success",           "value": 1,     "unit": "bool" },
+  { "name": "scanned_files",     "value": 48210, "unit": "count", "group": "ファイル数" },
+  { "name": "changed_files",     "value": 1537,  "unit": "count", "group": "ファイル数" },
+  { "name": "transferred_files", "value": 1530,  "unit": "count", "group": "ファイル数" },
+  { "name": "catalog_insert",    "value": 36,    "unit": "count", "group": "ストア" },
+  { "name": "index_update",      "value": 136,   "unit": "count", "group": "ストア" }
+]
+```
+
+OpsBoard での表示:
+
+```
+success 1 bool
+ファイル数
+  scanned_files 48210 count   changed_files 1537 count   transferred_files 1530 count
+ストア
+  catalog_insert 36 count   index_update 136 count
+```
+
+`external` チェックでも、コマンドが出力する `metrics[]` の要素に `"group": "..."` を書けば同じように送られます。
 
 ---
 

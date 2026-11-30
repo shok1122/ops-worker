@@ -23,6 +23,7 @@ func TestJSONFile_Examples(t *testing.T) {
 		"demo-conditions":       "warn",
 		"demo-ok-rules":         "error",
 		"demo-metrics":          "ok",
+		"demo-metric-groups":    "ok",
 		"demo-templates":        "ok",
 		"demo-markdown":         "ok",
 	}

@@ -142,6 +142,20 @@ checks:
           regex: 'Num of deleted files \((\d+)\)'
           unit: count
 
+  # メトリクスのグループのデモ: group を付けると OpsBoard で見出しごとにまとめて表示される
+  - name: demo-metric-groups
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample.json
+      metrics:
+        - {name: success,           key: success, unit: bool}     # group なし → 見出しなしで先頭に表示
+        - {name: scanned_files,     key: log, regex: 'Num of scanned files \((\d+)\)',      unit: count, group: ファイル数}
+        - {name: changed_files,     key: log, regex: 'Num of changed files \((\d+)\)',      unit: count, group: ファイル数}
+        - {name: transferred_files, key: log, regex: 'Num of transferred files \((\d+)\)',  unit: count, group: ファイル数}
+        - {name: catalog_insert,    key: log, regex: 'Catalog \(Update: \d+, Insert: (\d+)\)', unit: count, group: ストア}
+        - {name: index_update,      key: log, regex: 'Index \(Update: (\d+)',               unit: count, group: ストア}
+
   # テンプレートのデモ
   - name: demo-templates
     type: jsonfile

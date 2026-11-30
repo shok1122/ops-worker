@@ -171,6 +171,7 @@ type Metric struct {
     Name  string  `json:"name"`  // メトリクス名 (例: "usage_percent")
     Value float64 `json:"value"` // メトリクス値
     Unit  string  `json:"unit"`  // 単位 (例: "percent", "bytes", "count")
+    Group string  `json:"group,omitempty"` // 表示上のグループ名 (任意。空なら送信しない)。名前はグループによらずチェック内で一意
 }
 
 type Checker interface {
@@ -473,7 +474,7 @@ type Checker interface {
 | gt / gte / lt / lte | 数値比較 |
 | all / any / not | 条件の組み合わせ |
 
-**metric:** `name`, `key`, `regex`(任意), `unit`(任意)。`regex` 指定時は最初に一致した要素のキャプチャグループ1（なければ一致全体）を数値として取得。未指定時は数値はそのまま、bool は 1/0、配列・オブジェクトは要素数。取得できない場合は送信しない。
+**metric:** `name`, `key`, `regex`(任意), `unit`(任意), `group`(任意。表示上のグループ名をそのまま送信する)。`regex` 指定時は最初に一致した要素のキャプチャグループ1（なければ一致全体）を数値として取得。未指定時は数値はそのまま、bool は 1/0、配列・オブジェクトは要素数。取得できない場合は送信しない。
 
 **テンプレート:** Go `text/template`。ルートはJSONデータ（`{{.title}}`）。追加関数: `grep`, `join`, `first`, `last`, `capture`, `replace`。
 
