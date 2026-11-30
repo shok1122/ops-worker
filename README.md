@@ -168,7 +168,7 @@ checks:
 | `process` | プロセスの稼働チェック | `process_name` |
 | `docker` | Docker コンテナのチェック | `container_name` |
 | `external` | 外部コマンド | `command`, `args`, `timeout` |
-| `jsonfile` | JSON ファイルをルールで評価 | `path`, `max_age`, `ok-rules`, `warn-rules`, `error-rules`, `message`, `message_format`, `labels`, `metrics`（下記参照） |
+| `jsonfile` | JSON ファイルをルールで評価 | `path`, `max_age`, `ok-rules`, `warn-rules`, `error-rules`, `message`, `labels`, `metrics`, `details`（下記参照） |
 
 ### external チェックの出力形式
 
@@ -179,7 +179,8 @@ checks:
   "status": "ok",
   "message": "all good",
   "metrics": [{"name": "value", "value": 42.0, "unit": "count", "group": "queue"}],
-  "labels": {"key": "value"}
+  "labels": {"key": "value"},
+  "details": [{"title": "jobs", "group": "queue", "rows": [{"item": "oldest", "info": "job-123 (2h)"}]}]
 }
 ```
 
@@ -260,9 +261,9 @@ JSON ファイル（バッチ処理の結果ファイルなど）を読み込み
 | `*-rules[].message` | メッセージのテンプレート。ok-rules は満たさなかったとき、warn-rules / error-rules は当てはまったときに結果へ追加する |
 | `message` | 既定のメッセージのテンプレート。どのルールからもメッセージが得られなかったとき（正常時など）に使う |
 | `message_separator` | 複数のメッセージをつなぐ区切り文字（既定: 改行 `"\n"`） |
-| `message_format` | `markdown` にすると、メッセージで出力したオブジェクト・配列（`{{.os_update}}`）を、JSON の `_metadata` の title / unit を使った Markdown にする（既定: `text`。[docs/jsonfile.md](docs/jsonfile.md#910-markdown-で出力するmessage_format) を参照） |
 | `labels` | ラベル名 → テンプレートの対応。`path` は常に付く |
-| `metrics[]` | `name`、`key`、`regex`（任意）、`unit`（任意）、`group`（任意）（下記参照） |
+| `details[]` | `key`、`group`（任意）。オブジェクトや配列を「項目 \| 情報」の表にして送る（下記参照） |
+| `metrics[]` | `name`、`key`、`regex`（任意）、`unit`（任意）、`group`（任意）。`expand: true` でオブジェクトの中の数値をまとめてメトリクスにする（`name_prefix` は任意）（下記参照） |
 
 不明なキーは起動時にエラーになるため、`matchs` のようなつづり間違いは、黙って一致しないままになるのではなくエラーとして報告されます。ファイルがない・読めない、または JSON として不正な場合は `error` になります。
 
@@ -337,6 +338,10 @@ when:
 値を取り出せなかったメトリクスは送信されません。取り出したメトリクスは、条件の中で `metric: <名前>` として使えます。
 
 `group` を付けると、OpsBoard で同じグループのメトリクスが見出しの下にまとめて表示されます（表示のためだけのもので、メトリクス名はグループによらずチェック内で一意にしてください。[docs/jsonfile.md](docs/jsonfile.md#81-グループgroup) を参照）。
+
+`expand: true` を付けると、`key` のオブジェクトの直下にある数値を1つずつメトリクスにします（`{key: os_update, expand: true}`）。名前と単位は JSON の `_metadata` の title / unit、グループはそのオブジェクトの title（なければキー名）になります。チェック内でメトリクス名が重複すると `error` になるので、`_metadata` の title を変えるか `name_prefix` で区別してください（[docs/jsonfile.md](docs/jsonfile.md#82-オブジェクトをまとめてメトリクスにするexpand) を参照）。
+
+`details` には、メトリクスにならない情報（IP アドレスの一覧など）を「項目 | 情報」の2列の表にして送る値を書きます（`{key: os_update.ng_hosts}`）。オブジェクトの配列は要素ごとに1つの表になり、項目と単位は `_metadata` の title / unit から取ります。表は、値を含むオブジェクトの title のグループ（`expand` で作ったメトリクスと同じ見出し）の下に表示されます。表示のためだけのもので、アラートには使われません（[docs/jsonfile.md](docs/jsonfile.md#83-数値でない情報を表で見せるdetails) を参照）。
 
 #### テンプレート
 

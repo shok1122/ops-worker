@@ -3,8 +3,10 @@
     "os_update":         { "title": "OSアップデート状況" },
     "os_update.total":   { "title": "対象端末数", "unit": "台" },
     "os_update.ng":      { "title": "未更新端末数", "unit": "台", "description": "OSが最新でない端末の数" },
+    "os_update.ng_hosts":       { "title": "未更新端末" },
+    "os_update.ng_hosts.count": { "title": "台数", "unit": "台" },
     "vuln_host":         { "title": "脆弱性のある端末" },
-    "vuln_host.total":   { "title": "対象端末数", "unit": "台" },
+    "vuln_host.total":   { "title": "診断対象端末数", "unit": "台" },
     "vuln_host.ng":      { "title": "脆弱性のある端末数", "unit": "台" }
   },
   "os_update": {

@@ -164,6 +164,7 @@ type CheckResult struct {
     Message   string            `json:"message"`    // 状態の概要説明 (ok時は空文字可)
     Metrics   []Metric          `json:"metrics"`    // 数値メトリクス (0件以上)
     Labels    map[string]string `json:"labels"`     // チェック種別固有の識別情報
+    Details   []Detail          `json:"details,omitempty"` // 表示用の「項目 | 情報」の表 (任意。0件なら送信しない)
     Error     string            `json:"error,omitempty"` // エラー詳細 (status="error"時のみ)
 }
 
@@ -172,6 +173,17 @@ type Metric struct {
     Value float64 `json:"value"` // メトリクス値
     Unit  string  `json:"unit"`  // 単位 (例: "percent", "bytes", "count")
     Group string  `json:"group,omitempty"` // 表示上のグループ名 (任意。空なら送信しない)。名前はグループによらずチェック内で一意
+}
+
+type Detail struct {
+    Title string      `json:"title"`           // 表のタイトル
+    Group string      `json:"group,omitempty"` // 表示上のグループ名 (メトリクスの group と同じ見出しの下に表示)
+    Rows  []DetailRow `json:"rows"`
+}
+
+type DetailRow struct {
+    Item string `json:"item"` // 項目
+    Info string `json:"info"` // 情報 (表示用の文字列)
 }
 
 type Checker interface {
@@ -192,6 +204,7 @@ type Checker interface {
 | `message` | ○ | 人間可読な状態サマリ。ok時は `""` 可 |
 | `metrics` | ○ | 数値指標の配列。該当なし時は `[]` |
 | `labels` | ○ | チェック対象を識別するキー・バリュー。該当なし時は `{}` |
+| `details` | △ | 表示用の「項目 \| 情報」の2列の表の配列（`title`, `group`, `rows[].item`, `rows[].info`）。数値でない情報（端末の一覧など）に使い、アラートの判定には使わない。0件なら出力しない（`jsonfile` の `details`、`external` の出力から） |
 | `error` | △ | `status="error"` の場合のみ出力 |
 
 #### `Metric.unit` 値一覧
@@ -441,9 +454,9 @@ type Checker interface {
 | error-rules | []rule | どれか1つでも当てはまれば error | [] |
 | message | string | メッセージテンプレート（どのルールからもメッセージが得られない場合に使用） | "" |
 | message_separator | string | 複数のメッセージの区切り文字 | `"\n"` |
-| message_format | string | `text` / `markdown`。`markdown` ではメッセージで出力したオブジェクト・配列を Markdown にする | `text` |
 | labels | map | ラベル名 → テンプレート。`path` は自動付与 | {} |
 | metrics | []metric | JSONから抽出するメトリクス | [] |
+| details | []detail | 「項目 \| 情報」の表にして送る値（`key`, `group`(任意)） | [] |
 
 **rule:**
 
@@ -474,11 +487,11 @@ type Checker interface {
 | gt / gte / lt / lte | 数値比較 |
 | all / any / not | 条件の組み合わせ |
 
-**metric:** `name`, `key`, `regex`(任意), `unit`(任意), `group`(任意。表示上のグループ名をそのまま送信する)。`regex` 指定時は最初に一致した要素のキャプチャグループ1（なければ一致全体）を数値として取得。未指定時は数値はそのまま、bool は 1/0、配列・オブジェクトは要素数。取得できない場合は送信しない。
+**metric:** `name`, `key`, `regex`(任意), `unit`(任意), `group`(任意。表示上のグループ名をそのまま送信する)。`regex` 指定時は最初に一致した要素のキャプチャグループ1（なければ一致全体）を数値として取得。未指定時は数値はそのまま、bool は 1/0、配列・オブジェクトは要素数。取得できない場合は送信しない。`expand: true` の場合は `name` を書かず、`key` のオブジェクト直下の数値・bool をそれぞれメトリクスにする（名前 = `_metadata` の title、なければキー名。単位 = `_metadata` の unit、なければ `unit`。グループ = `group`、なければオブジェクトの title。JSON の記述順。`name_prefix` で名前に接頭辞を付けられる）。チェック内でメトリクス名が重複した場合はチェックを `error` とする。
+
+**detail:** `key`（オブジェクトか配列）, `group`(任意)。オブジェクトの配列は要素ごとに1つの表（タイトルは `title 番号`）、オブジェクトは1つの表（1キー1行）、それ以外の配列は1つの表（項目は 1 始まりの番号）。項目は `_metadata` の title（配列の要素の中のキーは番号を除いたパス `os_update.ng_hosts.count` で引く。なければキー名）、情報は値の文字列（`unit` があれば付ける。配列は `, ` 区切り）。グループは `group`、なければ値を含むオブジェクト（配列の要素は除く）の title。行がない表は送らない。
 
 **テンプレート:** Go `text/template`。ルートはJSONデータ（`{{.title}}`）。追加関数: `grep`, `join`, `first`, `last`, `capture`, `replace`。
-
-**Markdown 出力 (`message_format: markdown`):** `message` / `*-rules[].message` で出力した値がオブジェクト・配列なら Markdown に変換する（それ以外の値と `labels` は変換しない）。オブジェクトは見出し（`#`、子は1段ずつ下げる。6段まで）、スカラーは `値 単位`、配列は箇条書き（要素のオブジェクトは1キー1行の `key: value`、2行目以降は字下げ）。見出しと単位は、値を含むオブジェクトのうち最も近い `_metadata` の、そこからの相対パス（`"os_update.total": {"title": ..., "unit": ...}`）のエントリから取る（なければキー名）。キーは JSON に書かれた順に出力する。
 
 **設定例:** バックアップジョブの結果ファイルで、`success` が true でも、ログに `Skipped`（スキップしたファイル）があれば `warn` とする。
 

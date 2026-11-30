@@ -27,17 +27,17 @@ import (
 //
 // The messages of all failed ok-rules and matched error/warn rules are
 // joined. The message / labels are rendered with text/template using the
-// JSON data as the root object. With message_format: markdown, objects and
-// arrays printed by a message are rendered as Markdown (jsonfile_markdown.go).
+// JSON data as the root object.
 type JSONFileChecker struct {
 	name       string
 	path       string
 	maxAge     time.Duration
 	message    *template.Template
 	separator  string
-	markdown   bool
 	labels     map[string]*template.Template
 	metrics    []metricExtractor
+	expands    bool // some metric has expand: true
+	details    []detailSource
 	okRules    []rule
 	warnRules  []rule
 	errorRules []rule
@@ -50,20 +50,22 @@ type jsonFileOptions struct {
 	MaxAge           int               `yaml:"max_age"`
 	Message          string            `yaml:"message"`
 	MessageSeparator *string           `yaml:"message_separator"`
-	MessageFormat    string            `yaml:"message_format"`
 	Labels           map[string]string `yaml:"labels"`
 	Metrics          []metricSpec      `yaml:"metrics"`
+	Details          []detailSpec      `yaml:"details"`
 	OkRules          []ruleSpec        `yaml:"ok-rules"`
 	WarnRules        []ruleSpec        `yaml:"warn-rules"`
 	ErrorRules       []ruleSpec        `yaml:"error-rules"`
 }
 
 type metricSpec struct {
-	Name  string `yaml:"name"`
-	Key   string `yaml:"key"`
-	Regex string `yaml:"regex"`
-	Unit  string `yaml:"unit"`
-	Group string `yaml:"group"`
+	Name       string `yaml:"name"`
+	Key        string `yaml:"key"`
+	Regex      string `yaml:"regex"`
+	Unit       string `yaml:"unit"`
+	Group      string `yaml:"group"`
+	Expand     bool   `yaml:"expand"`
+	NamePrefix string `yaml:"name_prefix"`
 }
 
 type ruleSpec struct {
@@ -98,6 +100,9 @@ type metricExtractor struct {
 	re    *regexp.Regexp
 	unit  string
 	group string
+	// expand: one metric per number directly under the object at key
+	expand     bool
+	namePrefix string
 }
 
 type rule struct {
@@ -149,15 +154,8 @@ func NewJSONFileChecker(name string, options map[string]interface{}) (*JSONFileC
 	if opts.MessageSeparator != nil {
 		c.separator = *opts.MessageSeparator
 	}
-	switch opts.MessageFormat {
-	case "", "text":
-	case "markdown":
-		c.markdown = true
-	default:
-		return nil, fmt.Errorf("message_format: unknown format %q (use text or markdown)", opts.MessageFormat)
-	}
 
-	if c.message, err = c.parseMessage("message", opts.Message); err != nil {
+	if c.message, err = parseTemplate("message", opts.Message); err != nil {
 		return nil, err
 	}
 	for k, v := range opts.Labels {
@@ -167,11 +165,27 @@ func NewJSONFileChecker(name string, options map[string]interface{}) (*JSONFileC
 	}
 
 	for i, m := range opts.Metrics {
+		if m.Expand {
+			switch {
+			case m.Key == "":
+				return nil, fmt.Errorf("metrics[%d]: key is required", i)
+			case m.Name != "":
+				return nil, fmt.Errorf("metrics[%d] (%s): name cannot be used with expand (names come from _metadata or the keys; use name_prefix)", i, m.Key)
+			case m.Regex != "":
+				return nil, fmt.Errorf("metrics[%d] (%s): regex cannot be used with expand", i, m.Key)
+			}
+			c.expands = true
+			c.metrics = append(c.metrics, metricExtractor{key: m.Key, unit: m.Unit, group: m.Group, expand: true, namePrefix: m.NamePrefix})
+			continue
+		}
 		if m.Name == "" {
 			return nil, fmt.Errorf("metrics[%d]: name is required", i)
 		}
 		if m.Key == "" {
 			return nil, fmt.Errorf("metrics[%d] (%s): key is required", i, m.Name)
+		}
+		if m.NamePrefix != "" {
+			return nil, fmt.Errorf("metrics[%d] (%s): name_prefix needs expand: true", i, m.Name)
 		}
 		ext := metricExtractor{name: m.Name, key: m.Key, unit: m.Unit, group: m.Group}
 		if m.Regex != "" {
@@ -180,6 +194,13 @@ func NewJSONFileChecker(name string, options map[string]interface{}) (*JSONFileC
 			}
 		}
 		c.metrics = append(c.metrics, ext)
+	}
+
+	for i, d := range opts.Details {
+		if d.Key == "" {
+			return nil, fmt.Errorf("details[%d]: key is required", i)
+		}
+		c.details = append(c.details, detailSource{key: d.Key, group: d.Group})
 	}
 
 	if c.okRules, err = c.compileRules("ok-rules", opts.OkRules); err != nil {
@@ -207,7 +228,7 @@ func (c *JSONFileChecker) compileRules(list string, specs []ruleSpec) ([]rule, e
 		if compiled.when, err = compileCondition(*r.When); err != nil {
 			return nil, fmt.Errorf("%s.when: %w", name, err)
 		}
-		if compiled.message, err = c.parseMessage(name+".message", r.Message); err != nil {
+		if compiled.message, err = parseTemplate(name+".message", r.Message); err != nil {
 			return nil, err
 		}
 		rules = append(rules, compiled)
@@ -309,6 +330,7 @@ var (
 	specNames        = map[string]string{
 		"jsonFileOptions": "options",
 		"metricSpec":      "metrics[]",
+		"detailSpec":      "details[]",
 		"ruleSpec":        "rule",
 		"conditionSpec":   "condition",
 	}
@@ -400,16 +422,6 @@ func decodeValueOp(n yaml.Node) (valueOp, error) {
 	return valueOp{set: true, value: normalizeValue(v)}, nil
 }
 
-// parseMessage parses a message template. With message_format: markdown,
-// every value it prints goes through the Markdown formatter first.
-func (c *JSONFileChecker) parseMessage(name, text string) (*template.Template, error) {
-	t, err := parseTemplate(name, text)
-	if t != nil && c.markdown {
-		pipeOutputs(t, markdownFunc)
-	}
-	return t, err
-}
-
 func parseTemplate(name, text string) (*template.Template, error) {
 	if text == "" {
 		return nil, nil
@@ -450,8 +462,9 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return fail("failed to parse file as JSON: %v", err)
 	}
-	var doc *jsonDoc // only for message_format: markdown
-	if c.markdown {
+	// expand and details need the key order and _metadata
+	var doc *jsonDoc
+	if c.expands || len(c.details) > 0 {
 		// Decoded again to keep the key order, which maps lose.
 		if doc, err = decodeJSONDoc(raw); err != nil {
 			return fail("failed to parse file as JSON: %v", err)
@@ -461,10 +474,25 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 
 	metrics := []Metric{}
 	metricValues := map[string]float64{}
-	for _, m := range c.metrics {
-		if v, ok := m.extract(data); ok {
-			metrics = append(metrics, Metric{Name: m.name, Value: v, Unit: m.unit, Group: m.group})
-			metricValues[m.name] = v
+	source := map[string]string{} // metric name -> where it came from, to report duplicates
+	for i, m := range c.metrics {
+		var found []Metric
+		var from []string
+		if m.expand {
+			found, from = m.expandObject(data, doc)
+		} else if v, ok := m.extract(data); ok {
+			found = []Metric{{Name: m.name, Value: v, Unit: m.unit, Group: m.group}}
+			from = []string{fmt.Sprintf("metrics[%d]", i)}
+		}
+		for j, mt := range found {
+			// OpsBoard identifies a metric by check and metric name
+			if prev, dup := source[mt.Name]; dup {
+				return fail("duplicate metric name %q (%s and %s): metric names must be unique within a check; "+
+					"for expand, give the values different titles in _metadata or set name_prefix", mt.Name, prev, from[j])
+			}
+			source[mt.Name] = from[j]
+			metrics = append(metrics, mt)
+			metricValues[mt.Name] = mt.Value
 		}
 	}
 
@@ -478,7 +506,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 			continue
 		}
 		status = "error"
-		text, err := render(r.message, data, doc)
+		text, err := render(r.message, data)
 		if err != nil {
 			return fail("rendering ok-rules[%d].message: %v", i, err)
 		}
@@ -494,7 +522,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 			continue
 		}
 		status = "error"
-		text, err := render(r.message, data, doc)
+		text, err := render(r.message, data)
 		if err != nil {
 			return fail("rendering error-rules[%d].message: %v", i, err)
 		}
@@ -509,7 +537,7 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 		if status == "ok" {
 			status = "warn"
 		}
-		text, err := render(r.message, data, doc)
+		text, err := render(r.message, data)
 		if err != nil {
 			return fail("rendering warn-rules[%d].message: %v", i, err)
 		}
@@ -521,19 +549,24 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 	var message string
 	if msgs := append(errMsgs, warnMsgs...); len(msgs) > 0 {
 		message = strings.Join(msgs, c.separator)
-	} else if message, err = render(c.message, data, doc); err != nil {
+	} else if message, err = render(c.message, data); err != nil {
 		return fail("rendering message: %v", err)
 	}
 
 	labels := map[string]string{}
 	for k, t := range c.labels {
-		v, err := render(t, data, nil)
+		v, err := render(t, data)
 		if err != nil {
 			return fail("rendering label %q: %v", k, err)
 		}
 		labels[k] = v
 	}
 	labels["path"] = c.path
+
+	var details []Detail
+	for _, d := range c.details {
+		details = append(details, d.build(data, doc)...)
+	}
 
 	return CheckResult{
 		Name:      c.name,
@@ -543,23 +576,13 @@ func (c *JSONFileChecker) Check(ctx context.Context) CheckResult {
 		Message:   message,
 		Metrics:   metrics,
 		Labels:    labels,
+		Details:   details,
 	}
 }
 
-// render executes t. doc is given for message templates with
-// message_format: markdown and is what their Markdown formatter reads.
-func render(t *template.Template, data interface{}, doc *jsonDoc) (string, error) {
+func render(t *template.Template, data interface{}) (string, error) {
 	if t == nil {
 		return "", nil
-	}
-	if doc != nil {
-		// Bind the formatter to this document on a copy of the template, so
-		// that concurrent runs do not share it.
-		var err error
-		if t, err = t.Clone(); err != nil {
-			return "", err
-		}
-		t.Funcs(template.FuncMap{markdownFunc: doc.markdown})
 	}
 	var buf bytes.Buffer
 	if err := t.Execute(&buf, data); err != nil {
@@ -608,6 +631,47 @@ func (m metricExtractor) extract(data interface{}) (float64, bool) {
 		return float64(len(val)), true
 	}
 	return toFloat(v)
+}
+
+// expandObject returns a metric for each number (and true/false as 1/0)
+// directly under the object at m.key, in file order, together with each
+// one's key. The name and unit come from _metadata (title / unit), falling
+// back to the key and m.unit; the group is m.group, or the object's own
+// title. Nulls, strings, arrays and nested objects are skipped.
+func (m metricExtractor) expandObject(data interface{}, doc *jsonDoc) ([]Metric, []string) {
+	v, found := lookup(data, m.key)
+	obj, ok := v.(map[string]interface{})
+	n := doc.node(obj)
+	if !found || !ok || n == nil || len(n.path) == 0 {
+		return nil, nil
+	}
+	group := m.group
+	if group == "" {
+		group, _ = doc.meta(n.path)
+	}
+	var metrics []Metric
+	var from []string
+	for _, k := range doc.keys(obj) {
+		var value float64
+		switch val := obj[k].(type) {
+		case float64:
+			value = val
+		case bool:
+			if val {
+				value = 1
+			}
+		default:
+			continue
+		}
+		path := appendPath(n.path, k)
+		title, unit := doc.meta(path)
+		if unit == "" {
+			unit = m.unit
+		}
+		metrics = append(metrics, Metric{Name: m.namePrefix + title, Value: value, Unit: unit, Group: group})
+		from = append(from, strings.Join(path, "."))
+	}
+	return metrics, from
 }
 
 // ---- condition evaluation ----

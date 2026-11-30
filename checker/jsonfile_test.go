@@ -421,7 +421,10 @@ func TestJSONFile_ConfigErrors(t *testing.T) {
 		"nested bad operator": "ok-rules: [{when: {all: [{key: a, foo: 1}]}}]",
 		"rule without when":   "warn-rules: [{message: x}]",
 		"bad rule template":   "ok-rules: [{when: {key: a, exists: true}, message: '{{.a'}]",
-		"bad message format":  "message_format: html",
+		"expand with name":    "metrics: [{name: m, key: a, expand: true}]",
+		"expand with regex":   "metrics: [{key: a, regex: x, expand: true}]",
+		"expand without key":  "metrics: [{expand: true}]",
+		"prefix needs expand": "metrics: [{name: m, key: a, name_prefix: x}]",
 	}
 	for name, y := range cases {
 		t.Run(name, func(t *testing.T) {

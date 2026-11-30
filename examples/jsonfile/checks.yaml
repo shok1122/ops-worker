@@ -156,6 +156,34 @@ checks:
         - {name: catalog_insert,    key: log, regex: 'Catalog \(Update: \d+, Insert: (\d+)\)', unit: count, group: ストア}
         - {name: index_update,      key: log, regex: 'Index \(Update: (\d+)',               unit: count, group: ストア}
 
+  # オブジェクトの展開のデモ: オブジェクトの中の数値をまとめてメトリクスにする。
+  # 名前と単位は _metadata の title / unit、グループはオブジェクトの title になる
+  - name: demo-metric-expand
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample-report.json
+      metrics:
+        - {key: os_update, expand: true}
+        - {key: vuln_host, expand: true}
+      warn-rules:
+        - when: {metric: 未更新端末数, gt: 0}       # 展開したメトリクスも名前で条件に使える
+          message: 'OS が最新でない端末: {{.os_update.ng}} 台'
+
+  # 表（details）のデモ: メトリクスにならない配列を「項目 | 情報」の表にする。
+  # 配列の要素ごとに1つの表になり、親のオブジェクト（os_update）のメトリクスと同じ見出しの下に並ぶ
+  - name: demo-details
+    type: jsonfile
+    schedule: "*/10 * * * *"
+    options:
+      path: examples/jsonfile/sample-report.json
+      metrics:
+        - {key: os_update, expand: true}
+        - {key: vuln_host, expand: true}
+      details:
+        - {key: os_update.ng_hosts}
+        - {key: vuln_host.ng_hosts}
+
   # テンプレートのデモ
   - name: demo-templates
     type: jsonfile
@@ -176,14 +204,3 @@ checks:
         if:         {{if .success}}success{{else}}failure{{end}}
         with:       {{with .nope}}{{.}}{{else}}N/A{{end}}
         range:      {{range grep "Skipped" .log}}[{{capture `\(([^)]+)\)` .}}]{{end}}
-
-  # Markdown のデモ: オブジェクトをそのまま出力すると、_metadata の title / unit を使った Markdown になる
-  - name: demo-markdown
-    type: jsonfile
-    schedule: "*/10 * * * *"
-    options:
-      path: examples/jsonfile/sample-report.json
-      message_format: markdown
-      message: |-
-        {{.os_update}}
-        {{.vuln_host}}

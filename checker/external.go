@@ -63,6 +63,7 @@ type externalOutput struct {
 	Message string            `json:"message"`
 	Metrics []Metric          `json:"metrics"`
 	Labels  map[string]string `json:"labels"`
+	Details []Detail          `json:"details"`
 }
 
 func (c *ExternalChecker) Check(ctx context.Context) CheckResult {
@@ -116,5 +117,6 @@ func (c *ExternalChecker) Check(ctx context.Context) CheckResult {
 		Message:   output.Message,
 		Metrics:   output.Metrics,
 		Labels:    output.Labels,
+		Details:   output.Details,
 	}
 }

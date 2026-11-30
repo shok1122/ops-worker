@@ -194,14 +194,18 @@ Nightly Backup: skipped x3
 | `*-rules[].message` | | メッセージ（テンプレート）。ok-rules は満たさなかったとき、warn-rules / error-rules は当てはまったときに出す |
 | `message` | | どのルールからもメッセージが出なかったとき（正常時など）のメッセージ（テンプレート） |
 | `message_separator` | | 複数のメッセージをつなぐ文字。既定は改行 |
-| `message_format` | | `markdown` にすると、メッセージで出力したオブジェクト・配列を Markdown にする（[9.10](#910-markdown-で出力するmessage_format)）。既定は `text` |
 | `labels` | | ラベル名 → テンプレート。`path` は自動で付く |
 | `metrics` | | 抽出するメトリクスのリスト（[8](#8-メトリクス)） |
-| `metrics[].name` | ○ | メトリクス名 |
+| `metrics[].name` | ○ | メトリクス名（`expand` のときは書かない） |
 | `metrics[].key` | ○ | 値の場所（[5](#5-キー値の場所の指定)） |
 | `metrics[].regex` | | 文字列から数値を取り出す正規表現 |
 | `metrics[].unit` | | 単位（`count`, `percent`, `bool` など。自由） |
 | `metrics[].group` | | 表示上のグループ名。OpsBoard で同じグループのメトリクスを見出しの下にまとめて表示する（[8.1](#81-グループgroup)） |
+| `metrics[].expand` | | `true` にすると、`key` のオブジェクトの中の数値をまとめてメトリクスにする。名前・単位・グループは `_metadata` から取る（[8.2](#82-オブジェクトをまとめてメトリクスにするexpand)） |
+| `metrics[].name_prefix` | | `expand` で作るメトリクスの名前の前に付ける文字（名前の重複を避けるため） |
+| `details` | | 「項目 \| 情報」の表にして送る値のリスト。数値でない情報（端末の一覧など）を OpsBoard に表示する（[8.3](#83-数値でない情報を表で見せるdetails)） |
+| `details[].key` | ○ | 値の場所。オブジェクトか配列 |
+| `details[].group` | | 表を表示するグループ名。省略すると、値を含むオブジェクトの title |
 
 ---
 
@@ -483,7 +487,7 @@ metrics:
 メトリクスが多いときは `group` を付けると、OpsBoard のチェック結果カードで、同じグループのメトリクスが見出しの下にまとまって表示されます。グループ名は自由な文字列で、そのまま見出しになります。
 
 - `group` は表示のためだけのものです。値の取り出しや条件（`metric: <名前>`）には影響しません。
-- メトリクス名は、グループが違っても**チェック内で重複させないでください**。OpsBoard のアラートはチェック名とメトリクス名で値を特定します。
+- メトリクス名は、グループが違っても**チェック内で重複させないでください**。OpsBoard のアラートはチェック名とメトリクス名で値を特定します。重複すると、そのチェックは `error` になります（[8.2](#82-オブジェクトをまとめてメトリクスにするexpand)）。
 - `group` のないメトリクスは `group` キーなしで送られ、OpsBoard ではグループの前に見出しなしで表示されます。
 - グループの並びは、各グループのメトリクスが最初に出てくる順です。
 
@@ -521,6 +525,172 @@ success 1 bool
 ```
 
 `external` チェックでも、コマンドが出力する `metrics[]` の要素に `"group": "..."` を書けば同じように送られます。
+
+### 8.2 オブジェクトをまとめてメトリクスにする（expand）
+
+`expand: true` を付けると、`key` のオブジェクトの直下にある数値を1つずつメトリクスにします。名前・単位・グループは JSON の `_metadata` から取るので、`name` は書きません。
+
+[sample-report.json](../examples/jsonfile/sample-report.json)（一部）:
+
+```json
+{
+  "_metadata": {
+    "os_update":       { "title": "OSアップデート状況" },
+    "os_update.total": { "title": "対象端末数", "unit": "台" },
+    "os_update.ng":    { "title": "未更新端末数", "unit": "台", "description": "OSが最新でない端末の数" },
+    "vuln_host":       { "title": "脆弱性のある端末" },
+    "vuln_host.total": { "title": "診断対象端末数", "unit": "台" },
+    "vuln_host.ng":    { "title": "脆弱性のある端末数", "unit": "台" }
+  },
+  "os_update": {
+    "total": 1100,
+    "ng": 34,
+    "ng_hosts": [ { "status": "Error", "count": 30, "ip_addresses": ["192.0.2.1", ...] }, ... ]
+  },
+  "vuln_host": { "total": 1100, "ng": 3, "ng_hosts": [ ... ] }
+}
+```
+
+`demo-metric-expand` の例と結果:
+
+```yaml
+metrics:
+  - {key: os_update, expand: true}
+  - {key: vuln_host, expand: true}
+warn-rules:
+  - when: {metric: 未更新端末数, gt: 0}       # 展開したメトリクスも名前で条件に使える
+    message: 'OS が最新でない端末: {{.os_update.ng}} 台'
+```
+
+```json
+"metrics": [
+  { "name": "対象端末数",         "value": 1100, "unit": "台", "group": "OSアップデート状況" },
+  { "name": "未更新端末数",       "value": 34,   "unit": "台", "group": "OSアップデート状況" },
+  { "name": "診断対象端末数",     "value": 1100, "unit": "台", "group": "脆弱性のある端末" },
+  { "name": "脆弱性のある端末数", "value": 3,    "unit": "台", "group": "脆弱性のある端末" }
+]
+```
+
+OpsBoard での表示:
+
+```
+OSアップデート状況
+  対象端末数 1100 台   未更新端末数 34 台
+脆弱性のある端末
+  診断対象端末数 1100 台   脆弱性のある端末数 3 台
+```
+
+決まり方:
+
+| 項目 | 取り方 |
+|---|---|
+| 名前 | `_metadata` の `title`（`os_update.total` → `対象端末数`）。なければキー名（`total`） |
+| 単位 | `_metadata` の `unit`。なければこの項目の `unit` |
+| グループ | この項目の `group`。なければオブジェクト自身の `_metadata` の `title`（`OSアップデート状況`）。それもなければキー名 |
+| 並び | JSON に書かれた順 |
+
+- メトリクスにするのは、直下の数値と `true` / `false`（1 / 0）です。`null`・文字列・配列（上の `ng_hosts`）・オブジェクトは対象外です。
+- `_metadata` のキーは、`_metadata` を持つオブジェクトから見た `.` 区切りのパスです。どの階層に置いてもかまいません。`{"detail": {"_metadata": {...}, "os_update": {...}}}` なら `key: detail.os_update` と書きます。`description` など、`title` と `unit` 以外の項目は使いません。
+- `key` がオブジェクトでないときや存在しないときは、何も送りません（エラーにはなりません）。
+- `ng_hosts` の IP アドレスのように数値でない情報は、`details` で表にして見せます（[8.3](#83-数値でない情報を表で見せるdetails)）。
+
+**名前の重複:** OpsBoard のアラートはチェック名とメトリクス名で値を特定します。そのため、同じチェックの中でメトリクス名が重複すると、そのチェックは `error` になります。たとえば `vuln_host.total` の title も `対象端末数` だと、次のようになります。
+
+```
+duplicate metric name "対象端末数" (os_update.total and vuln_host.total): metric names must be unique within a check; for expand, give the values different titles in _metadata or set name_prefix
+```
+
+`_metadata` の title を変えるか、`name_prefix` で名前の前に付ける文字を指定して区別します。
+
+```yaml
+metrics:
+  - {key: os_update, expand: true}
+  - {key: vuln_host, expand: true, name_prefix: '脆弱性 '}    # → 「脆弱性 対象端末数」
+```
+
+### 8.3 数値でない情報を表で見せる（details）
+
+`details` に書いた値は、メトリクスとは別に「項目 | 情報」の2列の表として送られ、OpsBoard のチェック結果カードに表示されます。`ng_hosts` のように、数値でない情報（IP アドレスの一覧など）を含む配列に使います。表は表示のためだけのもので、アラートの判定には使われません。
+
+`demo-details` の例:
+
+```yaml
+metrics:
+  - {key: os_update, expand: true}
+  - {key: vuln_host, expand: true}
+details:
+  - {key: os_update.ng_hosts}
+  - {key: vuln_host.ng_hosts}
+```
+
+[sample-report.json](../examples/jsonfile/sample-report.json) の `_metadata` には、`ng_hosts` の要素の中のキーの title / unit も書いてあります。
+
+```json
+"os_update.ng_hosts":       { "title": "未更新端末" },
+"os_update.ng_hosts.count": { "title": "台数", "unit": "台" },
+```
+
+結果（`details` の部分、`os_update` の分）:
+
+```json
+"details": [
+  {
+    "title": "未更新端末 1",
+    "group": "OSアップデート状況",
+    "rows": [
+      { "item": "status",       "info": "Error" },
+      { "item": "台数",         "info": "30 台" },
+      { "item": "ip_addresses", "info": "192.0.2.1, 192.0.2.2, 192.0.2.3" }
+    ]
+  },
+  {
+    "title": "未更新端末 2",
+    "group": "OSアップデート状況",
+    "rows": [ ... ]
+  }
+]
+```
+
+OpsBoard での表示（メトリクスと同じ見出しの下に、要素ごとの表が並ぶ）:
+
+```
+OSアップデート状況
+  対象端末数 1100 台   未更新端末数 34 台
+  未更新端末 1
+  ┌──────────────┬─────────────────────────────────┐
+  │ status       │ Error                           │
+  │ 台数         │ 30 台                           │
+  │ ip_addresses │ 192.0.2.1, 192.0.2.2, 192.0.2.3 │
+  └──────────────┴─────────────────────────────────┘
+  未更新端末 2
+  ┌──────────────┬─────────────────────────────────┐
+  │ status       │ Pending                         │
+  ...
+脆弱性のある端末
+  診断対象端末数 1100 台   脆弱性のある端末数 3 台
+  ng_hosts 1
+  ...
+```
+
+表の作り方:
+
+| `key` の値 | 表 |
+|---|---|
+| オブジェクトの配列（`ng_hosts`） | 要素ごとに1つの表。表のタイトルは `title 番号`（`未更新端末 1`、`未更新端末 2`…）。各行がオブジェクトの1キー |
+| オブジェクト | 1つの表。各行が1キー |
+| それ以外の配列（文字列の一覧など） | 1つの表。項目は番号（1, 2, …）、情報は要素 |
+| 空の配列・数値・文字列・存在しない | 表を送らない（エラーにはならない） |
+
+| 列・項目 | 内容 |
+|---|---|
+| 項目 | `_metadata` の `title`。なければキー名。配列の要素の中のキーは、番号を入れないパスで書く（`os_update.ng_hosts.count`） |
+| 情報 | 値を文字列にしたもの。`_metadata` に `unit` があれば `30 台` のように付ける。配列は `, ` でつなぎ（空の配列は空欄）、オブジェクトは `キー: 値, ...`、`null` は `null` |
+| グループ | `group` を書けばそれ。なければ、値を含むオブジェクト（上の例では `os_update`）の title。メトリクスの `expand` と同じ見出しの下に並ぶ |
+| 表のタイトル | 値の `_metadata` の `title`。なければキー名 |
+
+- 列は「項目」と「情報」の2つで固定です。
+- 表は `key` に書いた順、配列は要素の順、行は JSON に書かれた順に並びます。
+- `external` チェックでも、コマンドが出力する JSON に `"details": [{"title": "...", "group": "...", "rows": [{"item": "...", "info": "..."}]}]` を書けば同じように送られます。
 
 ---
 
@@ -698,119 +868,6 @@ with:       N/A
 range:      [permission denied][file locked]
 ```
 
-### 9.10 Markdown で出力する（message_format）
-
-`message_format: markdown` を指定すると、メッセージ（`message` と `*-rules[].message`）でオブジェクトや配列をそのまま出力したとき（`{{.os_update}}`）に、Markdown に変換します。見出しと単位は JSON の `_metadata` から取ります。
-
-[sample-report.json](../examples/jsonfile/sample-report.json)（一部）:
-
-```json
-{
-  "_metadata": {
-    "os_update":       { "title": "OSアップデート状況" },
-    "os_update.total": { "title": "対象端末数", "unit": "台" },
-    "os_update.ng":    { "title": "未更新端末数", "unit": "台", "description": "OSが最新でない端末の数" },
-    ...
-  },
-  "os_update": {
-    "total": 1100,
-    "ng": 34,
-    "ng_hosts": [
-      { "status": "Error", "count": 30, "ip_addresses": ["192.0.2.1", "192.0.2.2", "192.0.2.3"] },
-      { "status": "Pending", "count": 4, "ip_addresses": ["192.0.2.41", "192.0.2.42"] }
-    ]
-  },
-  "vuln_host": { ... }
-}
-```
-
-```yaml
-message_format: markdown
-message: '{{.os_update}}'
-```
-
-結果:
-
-```markdown
-# OSアップデート状況
-## 対象端末数
-1100 台
-## 未更新端末数
-34 台
-## ng_hosts
-- status: Error
-  count: 30
-  ip_addresses: [192.0.2.1, 192.0.2.2, 192.0.2.3]
-- status: Pending
-  count: 4
-  ip_addresses: [192.0.2.41, 192.0.2.42]
-```
-
-変換のしかた:
-
-| 値 | 出力 |
-|---|---|
-| オブジェクト | タイトルを `#` 見出しにし、その下に各キーを1段下の見出し（`##`、`###`、…）で並べる。キーは JSON に書かれた順 |
-| 数値・文字列・true/false | 値。単位があれば `1100 台` のように後ろに付ける |
-| null | `null` |
-| 配列 | 箇条書き（`- `）。1要素が1項目 |
-| 配列の要素のオブジェクト | 1キー1行の `キー: 値`。2つ目以降のキーは `- ` の位置に合わせて字下げする。値の中の配列は `[a, b]`、オブジェクトは `{キー: 値}` |
-| 7段目より深い値 | 見出しにせず `タイトル: 値` の1行（Markdown の見出しは6段まで） |
-
-`_metadata` の書き方:
-
-- キーは、`_metadata` を持つオブジェクトから見た `.` 区切りのパスです（`os_update.total`）。`title` を見出しに、`unit` を単位に使います。`description` などそれ以外の項目は出力しません。
-- `_metadata` にないキーは、キー名がそのまま見出しになります（上の `ng_hosts`）。
-- `_metadata` 自体は出力しません。
-- `_metadata` はどの階層に置いても、その下の値に使われます。たとえば `{"detail": {"_metadata": {...}, "os_update": {...}}}` なら、`{{.detail.os_update}}` で上と同じ結果になります。
-
-書き方による違い:
-
-| 書き方 | 結果 |
-|---|---|
-| `{{.os_update}}` | 上の結果 |
-| `{{.os_update.ng_hosts}}` | `# ng_hosts` の下に箇条書き |
-| `{{index .os_update.ng_hosts 0}}` | `status: Error, count: 30, ip_addresses: [192.0.2.1, 192.0.2.2, 192.0.2.3]`（見出しなし・1行） |
-| `{{.}}` | JSON 全体。最上位のキーがそれぞれ `#` 見出しになる |
-| `{{.os_update.total}}` | `1100`（オブジェクト・配列以外はこれまでどおり。単位も付かない） |
-
-- テキストやほかの値と混ぜて書けます。`range` の中で `{{.}}` と書くと、要素ごとに `status: Error, ...` の1行になります。
-- `labels` は対象外です（これまでどおり）。
-- `message_format` を指定しない（または `text`）ときは、オブジェクトはこれまでどおり `map[...]` の形で出力されます。
-- 配列の要素は、表示が右端で折り返されても `- ` で区切りがわかります。改行を `<br>` として扱わない Markdown 表示では、1つの要素の中のキーは1行につながって表示されます。
-
-`demo-markdown` は2つのオブジェクトを続けて出力する例です。`vuln_host` の2つ目の要素は `elapsed_days` が `null` です。
-
-```bash
-./ops-worker --checks examples/jsonfile/checks.yaml demo-markdown
-```
-
-```yaml
-message_format: markdown
-message: |-
-  {{.os_update}}
-  {{.vuln_host}}
-```
-
-```markdown
-# OSアップデート状況
-（上と同じ）
-# 脆弱性のある端末
-## 対象端末数
-1100 台
-## 脆弱性のある端末数
-3 台
-## ng_hosts
-- status: Vulnerable
-  elapsed_days: 120
-  count: 2
-  ip_addresses: [198.51.100.10, 198.51.100.11]
-- status: Vulnerable
-  elapsed_days: null
-  count: 1
-  ip_addresses: [198.51.100.20]
-```
-
 ---
 
 ## 10. ファイルのエラーと鮮度（max_age）
@@ -839,7 +896,8 @@ message: |-
 | 正規表現の誤り（`'Skipped ('`） | ``error-rules[0].when: matches: invalid regex: error parsing regexp: missing closing ): `Skipped (` `` |
 | `when` がない | `warn-rules[0]: when is required` |
 | 演算子がない（`{key: log}`） | `ok-rules[0].when: no operator given for "log" (use exists, equals, ...)` |
-| `message_format` の値の誤り（`html`） | `message_format: unknown format "html" (use text or markdown)` |
+| `details` に `key` がない | `details[0]: key is required` |
+| `expand` と `name` を両方書いた | `metrics[0] (os_update): name cannot be used with expand (names come from _metadata or the keys; use name_prefix)` |
 | テンプレートの閉じ忘れ（`'{{.title'`） | `ok-rules[0].message: invalid template: template: ok-rules[0].message:1: unclosed action` |
 | テンプレートをクォートしていない | `parsing checks file: yaml: invalid map key: ...` |
 | 正規表現をダブルクォートで囲んだ | `parsing checks file: yaml: line N: found unknown escape character` |

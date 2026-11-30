@@ -13,6 +13,7 @@ type CheckResult struct {
 	Message   string            `json:"message"`
 	Metrics   []Metric          `json:"metrics"`
 	Labels    map[string]string `json:"labels"`
+	Details   []Detail          `json:"details,omitempty"`
 	Error     string            `json:"error,omitempty"`
 }
 
@@ -24,6 +25,20 @@ type Metric struct {
 	// related metrics together. It does not affect the metric's identity:
 	// names must still be unique within a check.
 	Group string `json:"group,omitempty"`
+}
+
+// Detail is a table of item / information pairs shown by the server, for
+// information that is not a metric (e.g. hosts with their addresses). Group
+// puts it under the same heading as the metrics of that group.
+type Detail struct {
+	Title string      `json:"title"`
+	Group string      `json:"group,omitempty"`
+	Rows  []DetailRow `json:"rows"`
+}
+
+type DetailRow struct {
+	Item string `json:"item"`
+	Info string `json:"info"`
 }
 
 type Checker interface {
